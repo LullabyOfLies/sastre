@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=8';
+import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=9';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
@@ -295,8 +295,19 @@ async function api(path, options = {}) {
     });
     lastAwake = Date.now();
     if (options.blob && res.ok) {
-      const match = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '');
-      return { ok: true, blob: await res.blob(), name: match ? match[1] : 'CV.docx' };
+      // The back end names the file: base CV name, a dash, the job title. The full name travels in filename*.
+      const header = res.headers.get('content-disposition') || '';
+      const full = /filename\*=UTF-8''([^;]+)/i.exec(header);
+      const plain = /filename="([^"]+)"/.exec(header);
+      let name = plain ? plain[1] : '';
+      if (full) {
+        try {
+          name = decodeURIComponent(full[1]);
+        } catch {
+          /* keep the plain name */
+        }
+      }
+      return { ok: true, blob: await res.blob(), name };
     }
     let payload = null;
     try {
@@ -370,12 +381,41 @@ function safeUrl(value) {
 async function loadJobs() {
   const { data, error } = await sb
     .from('jobs')
-    .select('id,title,company,website,url,status,tags,match_score,cv_version_id,confirmed_gaps,created_at')
+    .select('id,title,company,website,url,status,tags,match_score,cv_version_id,confirmed_gaps,keyword_check,created_at')
     .order('created_at', { ascending: false });
   if (error) return jobSay(`Could not load your jobs: ${error.message}`, 'bad');
   jobs = data;
   renderJobs();
   renderReport();
+  fillChecks();
+}
+
+/* Jobs measured before the keyword check existed get theirs filled in quietly, a few at a time. */
+let fillingChecks = false;
+async function fillChecks() {
+  if (fillingChecks) return;
+  fillingChecks = true;
+  try {
+    for (const job of jobs.filter((j) => !j.keyword_check).slice(0, 5)) {
+      const res = await api(`/jobs/${job.id}/check`, { method: 'POST' });
+      if (!res.ok) break;
+      job.keyword_check = res.data;
+      renderJobs();
+    }
+  } finally {
+    fillingChecks = false;
+  }
+}
+
+const pct = (n, total) => (total ? Math.round((100 * n) / total) : 0);
+
+/* The keyword check in words: how many of the posting's keywords a CV carries in the posting's own wording. */
+function checkOf(job) {
+  const kc = job.keyword_check;
+  if (!kc || !kc.total) return null;
+  const cut = typeof kc.version === 'number';
+  const now = cut ? kc.version : kc.base;
+  return { total: kc.total, base: kc.base, now, cut, gain: cut ? kc.version - kc.base : 0, reworded: Array.isArray(kc.reworded) ? kc.reworded : [] };
 }
 
 function renderJobs() {
@@ -384,7 +424,7 @@ function renderJobs() {
   if (!jobs.length) {
     const tr = el('tr', 'jt__empty');
     const td = el('td', null, 'No jobs yet. Paste a job link above. Sastre measures it against your base CV and cuts a tailored version.');
-    td.colSpan = 6;
+    td.colSpan = 7;
     tr.append(td);
     body.append(tr);
     return;
@@ -394,7 +434,7 @@ function renderJobs() {
 
 function jobRows(job) {
   const tags = Array.isArray(job.tags) ? job.tags : [];
-  const fit = Math.max(0, Math.min(100, Math.round(Number(job.match_score) || 0)));
+  const kc = checkOf(job);
   const row = el('tr');
   const more = el('tr', 'jt__more');
   more.hidden = true;
@@ -403,7 +443,6 @@ function jobRows(job) {
   const c1 = cell('Job title');
   c1.append(el('span', 'jt__title', job.title || 'Untitled job'));
   if (job.company) c1.append(el('span', 'jt__co', job.company));
-  c1.append(el('span', 'jt__fit', `Fit ${fit} of 100`));
   const toggle = button('btn btn--line', 'Measurements');
   toggle.setAttribute('aria-expanded', 'false');
   toggle.setAttribute('aria-controls', more.id);
@@ -440,12 +479,27 @@ function jobRows(job) {
   });
   c4.append(select);
 
+  const ck = cell('Keyword match');
+  if (kc) {
+    ck.append(el('span', 'kc__big', `${pct(kc.now, kc.total)}%`));
+    ck.append(el('span', 'jt__co', `${kc.now} of ${kc.total} keywords`));
+    if (!kc.cut) ck.append(el('span', 'jt__co', 'Base CV. No version yet.'));
+    else if (kc.gain > 0) ck.append(el('span', 'kc__up', `Base CV: ${pct(kc.base, kc.total)}% (${kc.base} of ${kc.total})`));
+    else ck.append(el('span', 'jt__co', 'Same as base CV'));
+  } else {
+    ck.append(el('span', 'jt__co', 'Checking'));
+  }
+
   const c5 = cell('CV version');
   if (job.cv_version_id) {
     c5.append(el('span', 'jt__title', 'Tailored for this job'));
-    const dl = button('btn btn--ink', 'Download Word file');
-    dl.addEventListener('click', () => download(job.cv_version_id, dl));
-    c5.append(dl);
+    const pdf = button('btn btn--ink', 'Download PDF');
+    pdf.addEventListener('click', () => download(job.cv_version_id, pdf, 'pdf'));
+    const word = button('btn btn--line', 'Download Word');
+    word.addEventListener('click', () => download(job.cv_version_id, word, 'docx'));
+    const pair = el('div', 'dl');
+    pair.append(pdf, word);
+    c5.append(pair);
   } else {
     c5.append(el('span', 'jt__co', 'Not cut yet.'));
     const make = button('btn btn--ink', 'Make tailored CV');
@@ -478,18 +532,38 @@ function jobRows(job) {
     });
     c6.append(moreTags);
   }
-  row.append(c1, c2, c3, c4, c5, c6);
+  row.append(c1, c2, c3, c4, ck, c5, c6);
 
   const td = document.createElement('td');
-  td.colSpan = 6;
+  td.colSpan = 7;
   const meter = el('div', 'fit');
-  meter.append(el('p', 'fit__text', `Fit: ${fit} of 100`));
-  const tape = el('div', 'fit__tape');
-  const pin = el('span', 'fit__pin');
-  pin.style.left = `${fit}%`;
-  tape.append(pin);
-  meter.append(tape);
+  if (kc) {
+    const nowPct = pct(kc.now, kc.total);
+    const basePct = pct(kc.base, kc.total);
+    meter.append(el('p', 'fit__text', kc.cut
+      ? `Keyword match: this version ${kc.now} of ${kc.total} (${nowPct}%). Base CV ${kc.base} of ${kc.total} (${basePct}%).`
+      : `Keyword match: base CV ${kc.base} of ${kc.total} (${basePct}%). No version cut yet.`));
+    const tape = el('div', 'fit__tape');
+    if (kc.cut) {
+      const mark = el('span', 'fit__base');
+      mark.style.left = `${basePct}%`;
+      tape.append(mark);
+    }
+    const pin = el('span', 'fit__pin');
+    pin.style.left = `${nowPct}%`;
+    tape.append(pin);
+    meter.append(tape);
+    if (kc.cut) meter.append(el('p', 'fit__key', 'Red pin: this version. Dark mark: your base CV.'));
+    meter.append(el('p', 'more__note', 'A keyword counts when the CV has it in the posting\'s own wording, the way a plain keyword scanner reads. This is a count of matches. It is not a forecast of how a hiring system will rank you, because each one scores in its own way.'));
+  }
   td.append(meter);
+  if (kc && kc.reworded.length) {
+    td.append(el('p', 'more__h', 'In your base CV in other words'));
+    td.append(el('p', 'more__note', kc.cut ? 'The tailored version adds the posting\'s wording for these.' : 'A tailored version adds the posting\'s wording for these.'));
+    const list = el('ul', 'tags');
+    kc.reworded.forEach((word) => list.append(el('li', 'tag', word)));
+    td.append(list);
+  }
 
   const have = tags.filter((tag) => tag.in_cv);
   const gaps = tags.filter((tag) => !tag.in_cv);
@@ -644,13 +718,16 @@ async function addJob(event) {
     autoText = '';
     textTitle = '';
     await loadJobs();
-    const fit = Math.max(0, Math.min(100, Math.round(Number(job.match_score) || 0)));
+    const kc = checkOf(job);
+    const match = !kc ? '' : kc.gain > 0
+      ? ` Keyword match: ${pct(kc.now, kc.total)}% (${kc.now} of ${kc.total}), up from ${pct(kc.base, kc.total)}% in your base CV.`
+      : ` Keyword match: ${pct(kc.now, kc.total)}% (${kc.now} of ${kc.total})${kc.cut ? ', the same as your base CV' : ''}.`;
     if (job.cv_version_id) {
       doneFor = job.cv_version_id;
       $('job-done').hidden = false;
-      return jobSay(`Measured: fit ${fit} of 100. Your tailored CV is ready. Download it here or from the CV version column.`, 'good');
+      return jobSay(`Measured.${match} Your tailored CV is ready. Download it here or from the CV version column.`, 'good');
     }
-    return jobSay(`Measured: fit ${fit} of 100. The tailored version could not be cut this time. Press Make tailored CV in the job's row.`, 'bad');
+    return jobSay(`Measured.${match} The tailored version could not be cut this time. Press Make tailored CV in the job's row.`, 'bad');
   } finally {
     btn.disabled = false;
   }
@@ -671,21 +748,22 @@ async function cut(job, confirmed, btn) {
   }
 }
 
-async function download(cvId, btn) {
+async function download(cvId, btn, ext) {
+  const kind = ext === 'pdf' ? 'PDF' : 'Word file';
   btn.disabled = true;
   try {
-    busy('Making the Word file.', true);
-    const res = await api(`/cvs/${cvId}/docx`, { blob: true });
+    busy(`Making the ${kind}.`, true);
+    const res = await api(`/cvs/${cvId}/${ext}`, { blob: true });
     idle();
     if (!res.ok || !res.blob) return jobSay((res.data && res.data.error) || 'The file could not be made.', 'bad');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(res.blob);
-    link.download = res.name;
+    link.download = res.name || `CV.${ext}`;
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-    return jobSay('Word file downloaded.', 'good');
+    return jobSay(`${kind} downloaded: ${link.download}`, 'good');
   } finally {
     btn.disabled = false;
   }
@@ -770,7 +848,8 @@ function wireApp() {
     }, 0);
   });
   $('job-text').addEventListener('input', titleFromText);
-  $('job-done-dl').addEventListener('click', (e) => doneFor && download(doneFor, e.currentTarget));
+  $('job-done-pdf').addEventListener('click', (e) => doneFor && download(doneFor, e.currentTarget, 'pdf'));
+  $('job-done-docx').addEventListener('click', (e) => doneFor && download(doneFor, e.currentTarget, 'docx'));
   // Keep the back end from dozing off while the app is open and in view.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !views.app.hidden) wake();
