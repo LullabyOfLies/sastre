@@ -188,6 +188,27 @@ def compare(tags, cv_text):
     return out, (round(100 * hit / total, 1) if total else 0.0)
 
 
+def check(tags, base_text, version_text=None, confirmed=()):
+    """The keyword check: how many of the posting's keywords each CV carries in the posting's own wording
+    (case, hyphens and simple plurals aside), the way a plain keyword scanner reads a CV.
+    A count of matches, not a forecast: no one outside a hiring system knows how it ranks people."""
+    base = norm(base_text or "")
+    version = None if version_text is None else norm(version_text)
+    picked = set(confirmed or ())
+    out = {"total": len(tags), "base": 0, "reworded": []}
+    if version is not None:
+        out["version"] = 0
+    for tag in tags:
+        label, owned = tag["k"], bool(tag.get("in_cv"))
+        if owned and has(base, label):
+            out["base"] += 1
+        elif owned:
+            out["reworded"].append(label)  # the base CV says it in other words
+        if version is not None and (owned or label in picked) and has(version, label):
+            out["version"] += 1
+    return out
+
+
 def forms_for(label):
     """Every written form of a tag label, for matching it inside CV text."""
     key = label.lower()

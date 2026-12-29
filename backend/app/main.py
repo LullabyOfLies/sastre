@@ -11,9 +11,9 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from .cvtext import build_docx, extract_text, tailor
+from .cvtext import build_docx, build_pdf, disposition, extract_text, file_stem, tailor
 from .fetcher import NeedsText, fetch_job, site_name
-from .keywords import compare, keywords
+from .keywords import check, compare, keywords
 
 # Both defaults are public values (the project address and its publishable key), so the service needs no settings to run.
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://obktgtvusljqkgzxohaz.supabase.co").rstrip("/")
@@ -137,13 +137,14 @@ def add_job(token, data):
             job["title"] = title
     tags, score = compare(keywords(job["description_text"], job["title"]), cv["content_text"])
     row = {"url": url, "title": job["title"] or "Untitled job", "company": job["company"] or None, "website": job["website"],
-           "description_text": job["description_text"], "tags": tags, "match_score": score, "processing": "keywords_ready"}
+           "description_text": job["description_text"], "tags": tags, "match_score": score, "processing": "keywords_ready",
+           "keyword_check": check(tags, cv["content_text"])}
     saved = sb("POST", "/rest/v1/jobs", token, json=row, headers={"Prefer": "return=representation"}).json()[0]
     # The first tailored version is cut straight away, from the keywords the CV already has.
     # Missing keywords stay out until the user ticks them. A failed cut never loses the measured job.
     try:
         version = make_version(token, saved, cv, [])
-        saved.update(cv_version_id=version["id"], status="tailored", confirmed_gaps=[])
+        saved.update(cv_version_id=version["id"], status="tailored", confirmed_gaps=[], keyword_check=version["keyword_check"])
     except Fail:
         pass
     return saved
@@ -154,9 +155,43 @@ def make_version(token, job, cv, confirmed):
     new = sb("POST", "/rest/v1/cvs", token, headers={"Prefer": "return=representation"},
              json={"kind": "tailored", "label": ("Cut for " + job["title"])[:200], "content_text": text,
                    "job_id": job["id"], "parent_cv_id": cv["id"]}).json()[0]
+    counts = check(job["tags"], cv["content_text"], text, confirmed)
     sb("PATCH", "/rest/v1/jobs", token, params={"id": f"eq.{job['id']}"},
-       json={"cv_version_id": new["id"], "status": "tailored", "confirmed_gaps": confirmed})
-    return {"id": new["id"], "label": new["label"]}
+       json={"cv_version_id": new["id"], "status": "tailored", "confirmed_gaps": confirmed, "keyword_check": counts})
+    return {"id": new["id"], "label": new["label"], "keyword_check": counts}
+
+
+def check_job(token, job_id):
+    """Fills in the keyword check for a job measured before the check existed. Changes nothing else."""
+    jobs = sb("GET", "/rest/v1/jobs", token, params={"id": f"eq.{job_id}", "select": "id,tags,cv_version_id,confirmed_gaps"}).json()
+    if not jobs:
+        raise Fail(404, "That job was not found.")
+    job, cv, version_text = jobs[0], base_cv(token), None
+    if job.get("cv_version_id"):
+        rows = sb("GET", "/rest/v1/cvs", token, params={"id": f"eq.{job['cv_version_id']}", "select": "id,content_text"}).json()
+        version_text = rows[0]["content_text"] if rows else None
+    counts = check(job["tags"], cv["content_text"], version_text, job.get("confirmed_gaps") or [])
+    sb("PATCH", "/rest/v1/jobs", token, params={"id": f"eq.{job_id}"}, json={"keyword_check": counts})
+    return counts
+
+
+def version_file(token, cv_id):
+    """A stored CV with the name its download is saved under: base CV file name, a dash, the job title."""
+    rows = sb("GET", "/rest/v1/cvs", token, params={
+        "id": f"eq.{cv_id}", "select": "id,kind,label,file_name,file_path,file_type,content_text,job_id,parent_cv_id"}).json()
+    if not rows:
+        raise Fail(404, "That CV was not found.")
+    cv = ensure_text(rows[0], token)
+    if cv.get("kind") != "tailored":
+        return cv, file_stem(cv.get("file_name"))
+    base_name = title = ""
+    if cv.get("parent_cv_id"):
+        parent = sb("GET", "/rest/v1/cvs", token, params={"id": f"eq.{cv['parent_cv_id']}", "select": "id,file_name"}).json()
+        base_name = parent[0].get("file_name") or "" if parent else ""
+    if cv.get("job_id"):
+        job = sb("GET", "/rest/v1/jobs", token, params={"id": f"eq.{cv['job_id']}", "select": "id,title"}).json()
+        title = job[0].get("title") or "" if job else ""
+    return cv, file_stem(base_name, title)
 
 
 def cut_version(token, job_id, data):
@@ -189,18 +224,26 @@ async def tailor_post(request):
     return JSONResponse(cut_version(who(request), job_id, await body_of(request)), status_code=201)
 
 
-async def cv_docx(request):
-    cv_id = request.path_params["cv_id"]
+async def check_post(request):
+    job_id = request.path_params["job_id"]
+    if not UUID.match(job_id):
+        raise Fail(400, "That job id is not valid.")
+    return JSONResponse(check_job(who(request), job_id))
+
+
+WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+async def cv_file(request):
+    cv_id, ext = request.path_params["cv_id"], request.path_params["ext"]
     if not UUID.match(cv_id):
         raise Fail(400, "That CV id is not valid.")
-    token = who(request)
-    rows = sb("GET", "/rest/v1/cvs", token, params={"id": f"eq.{cv_id}", "select": "id,label,file_path,file_type,content_text"}).json()
-    if not rows:
-        raise Fail(404, "That CV was not found.")
-    cv = ensure_text(rows[0], token)
-    name = re.sub(r"[^A-Za-z0-9 _-]+", "", cv["label"]).strip()[:80] or "CV"
-    return Response(build_docx(cv["content_text"] or ""), headers={"Content-Disposition": f'attachment; filename="{name}.docx"'},
-                    media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    if ext not in ("docx", "pdf"):
+        raise Fail(404, "That file type is not offered.")
+    cv, stem = version_file(who(request), cv_id)
+    text = cv["content_text"] or ""
+    body = build_pdf(text, stem) if ext == "pdf" else build_docx(text)
+    return Response(body, headers={"Content-Disposition": disposition(stem, ext)}, media_type="application/pdf" if ext == "pdf" else WORD)
 
 
 async def on_fail(request, exc):
@@ -214,7 +257,8 @@ async def on_crash(request, exc):
 app = Starlette(
     routes=[Route("/health", health), Route("/wake", health),  # /wake: the page calls it; some ad blockers stop requests to a path named health
             Route("/jobs/preview", preview_post, methods=["POST"]), Route("/jobs", jobs_post, methods=["POST"]),
-            Route("/jobs/{job_id}/tailor", tailor_post, methods=["POST"]), Route("/cvs/{cv_id}/docx", cv_docx)],
+            Route("/jobs/{job_id}/tailor", tailor_post, methods=["POST"]),
+            Route("/jobs/{job_id}/check", check_post, methods=["POST"]), Route("/cvs/{cv_id}/{ext}", cv_file)],
     middleware=[Middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"],
                            allow_headers=["authorization", "content-type"], expose_headers=["content-disposition"], max_age=600)],
     exception_handlers={Fail: on_fail, Exception: on_crash},

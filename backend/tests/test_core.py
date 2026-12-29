@@ -1,8 +1,11 @@
 """Run with: python -m pytest backend/tests  (all data here is made up)."""
 import pytest
-from app.cvtext import BLOCK, build_docx, paragraphs, tailor
+import io
+from urllib.parse import unquote
+
+from app.cvtext import BLOCK, build_docx, build_pdf, disposition, file_stem, paragraphs, tailor
 from app.fetcher import NeedsText, check_url, fetch_job, parse_job, site_name
-from app.keywords import compare, keywords
+from app.keywords import check, compare, keywords
 
 JD = """Accounting Specialist
 Responsibilities
@@ -94,7 +97,13 @@ class FakeDb:
     """Stands in for Supabase so the routes can be tested without a network."""
 
     def __init__(self):
-        self.jobs, self.cvs, self.n = [], [{"id": "base-1", "file_path": None, "file_type": "pdf", "content_text": CV}], 0
+        self.jobs, self.n = [], 0
+        self.cvs = [{"id": "00000000-0000-4000-8000-000000000001", "kind": "base", "file_name": "Sample, Sam Resume 2026.pdf",
+                     "file_path": None, "file_type": "pdf", "content_text": CV}]
+
+    def _id(self):
+        self.n += 1
+        return f"00000000-0000-4000-8000-0000000001{self.n:02d}"
 
     def __call__(self, method, path, token, **kw):
         class R:
@@ -103,20 +112,21 @@ class FakeDb:
 
             def json(self):
                 return self.data
-        if method == "GET" and path.endswith("/cvs"):
-            return R(self.cvs[:1])
-        if method == "POST" and path.endswith("/jobs"):
-            self.n += 1
-            row = dict(kw["json"], id=f"job-{self.n}", status="saved", cv_version_id=None)
-            self.jobs.append(row)
+        table = self.cvs if path.endswith("/cvs") else self.jobs if path.endswith("/jobs") else None
+        assert table is not None, (method, path)
+        wanted = (kw.get("params") or {}).get("id", "")[3:]
+        if method == "GET":
+            return R([dict(r) for r in table if r["id"] == wanted] if wanted else [dict(r) for r in table if r.get("kind") == "base"][:1])
+        if method == "POST":
+            row = dict(kw["json"], id=self._id())
+            if table is self.jobs:
+                row.update(status="saved", cv_version_id=None)
+            table.append(row)
             return R([dict(row)])
-        if method == "POST" and path.endswith("/cvs"):
-            self.n += 1
-            row = dict(kw["json"], id=f"cv-{self.n}")
-            self.cvs.append(row)
-            return R([dict(row)])
-        if method == "PATCH" and path.endswith("/jobs"):
-            self.jobs[-1].update(kw["json"])
+        if method == "PATCH":
+            for r in table:
+                if r["id"] == wanted:
+                    r.update(kw["json"])
             return R([])
         raise AssertionError((method, path))
 
@@ -138,7 +148,7 @@ def test_measuring_a_job_cuts_the_first_version_without_gaps(client):
     job = r.json()
     assert r.status_code == 201 and job["cv_version_id"] and job["status"] == "tailored" and job["company"] == "Example Co"
     cut = [c for c in client.db.cvs if c.get("kind") == "tailored"]
-    assert len(cut) == 1 and cut[0]["id"] == job["cv_version_id"] and cut[0]["parent_cv_id"] == "base-1"
+    assert len(cut) == 1 and cut[0]["id"] == job["cv_version_id"] and cut[0]["parent_cv_id"] == client.db.cvs[0]["id"]
     skills = cut[0]["content_text"].splitlines()
     skills = skills[skills.index(BLOCK) + 1]
     assert "General ledger" in skills
@@ -159,3 +169,70 @@ def test_preview_says_when_a_site_must_be_pasted(client):
         r = client.post("/jobs/preview", json={"url": link})
         assert r.status_code == 422 and r.json()["code"] == "needs_text"
     assert client.post("/jobs/preview", json={"url": "ftp://example.com"}).status_code == 400
+
+
+def test_keyword_check_counts_the_postings_own_wording():
+    tags, _ = compare(keywords(JD, "Accounting Specialist"), CV)
+    base = check(tags, CV)
+    assert base["total"] == len(tags) and "version" not in base
+    # the CV says "AP" and "AR", so those two count as owned but not as written the posting's way
+    assert "Accounts payable" in base["reworded"] and "Accounts receivable" in base["reworded"]
+    cut = tailor(CV, tags, confirmed=["Pivot tables"])
+    both = check(tags, CV, cut, ["Pivot tables"])
+    owned = sum(1 for t in tags if t["in_cv"])
+    assert both["base"] == owned - len(both["reworded"])
+    assert both["version"] == owned + 1  # every owned keyword in the posting's wording, plus the ticked one
+    assert both["version"] <= both["total"]
+    # a keyword the owner did not tick never counts, even if the text happens to hold the word
+    assert check(tags, CV, cut + "\nSAP", [])["version"] == owned
+
+
+def test_reworded_keywords_get_into_the_line_past_the_cap():
+    many = [{"k": f"Skill {i}", "s": 1, "in_cv": True} for i in range(16)] + [{"k": "Accounts payable", "s": .1, "in_cv": True}]
+    text = CV + "\n" + " ".join(f"skill {i}" for i in range(16))
+    line = tailor(text, many).splitlines()
+    assert "Accounts payable" in line[line.index(BLOCK) + 1] and "Skill 15" not in line[line.index(BLOCK) + 1]
+
+
+def test_file_names_are_base_name_dash_job_title():
+    assert file_stem("Sample, Sam Resume 2026.pdf", "Staff Accountant (AP)") == "Sample, Sam Resume 2026 - Staff Accountant (AP)"
+    assert file_stem("cv.final.DOCX", 'Analyst: Finance/Ops? "Lead"') == "cv.final - Analyst Finance Ops Lead"
+    assert file_stem("", "") == "CV" and file_stem("Resume.pdf") == "Resume"
+    assert len(file_stem("a" * 300 + ".pdf", "b" * 300)) <= 150
+    header = disposition("Se\u00f1a, Sam Resume - Staff Accountant (AP)", "pdf")
+    header.encode("latin-1")  # a header must fit in Latin-1
+    assert 'filename="Se_a_ Sam Resume - Staff Accountant (AP).pdf"' in header
+    assert unquote(header.split("filename*=UTF-8''")[1]) == "Se\u00f1a, Sam Resume - Staff Accountant (AP).pdf"
+
+
+def test_pdf_holds_real_text_a_scanner_can_read():
+    from pypdf import PdfReader
+    tags, _ = compare(keywords(JD, "Accounting Specialist"), CV)
+    text = tailor(CV + "- Reconciled 40 accounts each month for Se\u00f1or \u201cSample\u201d clients\n\u2022 Closed the books early", tags, ["Pivot tables"])
+    data = build_pdf(text, "Sample, Sam Resume 2026 - Accounting Specialist")
+    assert data[:5] == b"%PDF-"
+    read = " ".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)
+    flat = " ".join(read.split())
+    assert BLOCK in flat and "Sam Sample" in flat and "Se\u00f1or" in flat
+    for word in ("General ledger", "Bank reconciliation", "Accounts payable", "Pivot tables", "Closed the books early"):
+        assert word in flat, word
+
+
+def test_downloads_are_named_and_typed(client):
+    job = client.post("/jobs", json={"url": "https://jobs.example.com/1", "title": "Staff Accountant (AP)", "text": JD * 4}).json()
+    assert job["keyword_check"]["total"] == len(job["tags"]) and job["keyword_check"]["version"] >= job["keyword_check"]["base"]
+    for ext, kind, magic in (("pdf", "application/pdf", b"%PDF-"), ("docx", "application/vnd.openxmlformats", b"PK")):
+        r = client.get(f"/cvs/{job['cv_version_id']}/{ext}")
+        assert r.status_code == 200 and r.headers["content-type"].startswith(kind) and r.content.startswith(magic)
+        named = unquote(r.headers["content-disposition"].split("filename*=UTF-8''")[1])
+        assert named == f"Sample, Sam Resume 2026 - Staff Accountant (AP).{ext}"
+    assert client.get(f"/cvs/{job['cv_version_id']}/exe").status_code == 404
+    base = client.get(f"/cvs/{client.db.cvs[0]['id']}/pdf")
+    assert unquote(base.headers["content-disposition"].split("filename*=UTF-8''")[1]) == "Sample, Sam Resume 2026.pdf"
+
+
+def test_check_fills_in_for_an_older_job(client):
+    job = client.post("/jobs", json={"url": "https://jobs.example.com/1", "title": "Accounting Specialist", "text": JD * 4}).json()
+    client.db.jobs[-1]["keyword_check"] = None  # as a job measured before the check existed
+    r = client.post(f"/jobs/{job['id']}/check")
+    assert r.status_code == 200 and r.json() == job["keyword_check"] and client.db.jobs[-1]["keyword_check"] == job["keyword_check"]
