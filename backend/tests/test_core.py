@@ -43,6 +43,9 @@ def test_tailor_only_adds_true_things():
     assert line.index("Bank Reconciliation") < line.index("Team Collaboration")
     assert tailor("\n".join(out), tags).count(BLOCK) == 1  # cutting twice does not stack blocks
     assert build_docx("\n".join(out))[:2] == b"PK"
+    many = [{"k": f"Skill {i}", "s": 1, "in_cv": True} for i in range(20)] + [{"k": "Pivot tables", "s": .1, "in_cv": False}]
+    line = tailor(CV, many, confirmed=["Pivot tables"]).splitlines()
+    assert "Pivot tables" in line[line.index(BLOCK) + 1]  # a ticked gap is never crowded out by the cap
 
 
 def test_paragraphs_rejoin_wrapped_lines():

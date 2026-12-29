@@ -57,9 +57,9 @@ def paragraphs(text):
 def tailor(cv_text, tags, confirmed=()):
     """Rules only, and only true things: keywords the CV already has, plus gaps the owner ticked.
     1) a KEY SKILLS block in the posting's wording, 2) skill lists reordered so matches come first."""
-    want = [t["k"] for t in tags if t.get("in_cv")] + [k for k in confirmed if k]
     seen, skills = set(), []
-    for k in want:
+    have = [t["k"] for t in tags if t.get("in_cv")][:14]
+    for k in have + [k for k in confirmed if k]:  # ticked gaps are always kept, never crowded out
         if k.lower() not in seen:
             seen.add(k.lower())
             skills.append(k)
@@ -84,7 +84,7 @@ def tailor(cv_text, tags, confirmed=()):
     if heads and paras[heads[0]].strip().rstrip(":").lower() in SUMMARY:
         at = heads[1] if len(heads) > 1 else len(paras)
     if skills:
-        paras[at:at] = [BLOCK, " | ".join(skills[:14])]
+        paras[at:at] = [BLOCK, " | ".join(skills)]
     return "\n".join(paras)
 
 
