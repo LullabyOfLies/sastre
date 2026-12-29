@@ -15,8 +15,9 @@ from .cvtext import build_docx, extract_text, tailor
 from .fetcher import NeedsText, fetch_job, site_name
 from .keywords import compare, keywords
 
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")  # the publishable key, not a secret
+# Both defaults are public values (the project address and its publishable key), so the service needs no settings to run.
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://obktgtvusljqkgzxohaz.supabase.co").rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "sb_publishable_EGgbugultATHyRqcVuoMzQ_B8AGkQqd")
 ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "https://lullabyoflies.github.io").split(",") if o.strip()]
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _users, _hits = {}, {}
