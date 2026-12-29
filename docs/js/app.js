@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, MAX_CV_BYTES, CV_TYPES } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
@@ -87,7 +87,9 @@ async function route(session) {
   }
   $('who').textContent = user.email || '';
   show('app');
+  wake();
   await loadCvs();
+  await loadJobs();
 }
 
 /* ---------- base CV ---------- */
@@ -230,6 +232,341 @@ function twoStep(btn, action) {
   });
 }
 
+/* ---------- back end ---------- */
+
+function wake() {
+  fetch(BACKEND_URL + '/health').catch(() => {});
+}
+
+async function api(path, options = {}) {
+  const { data } = await sb.auth.getSession();
+  const headers = { Authorization: `Bearer ${data.session ? data.session.access_token : ''}` };
+  if (options.body) headers['Content-Type'] = 'application/json';
+  const slow = setTimeout(() => options.onSlow && options.onSlow(), 4000);
+  try {
+    const res = await fetch(BACKEND_URL + path, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+    if (options.blob && res.ok) {
+      const match = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '');
+      return { ok: true, blob: await res.blob(), name: match ? match[1] : 'CV.docx' };
+    }
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch {
+      payload = null;
+    }
+    return { ok: res.ok, status: res.status, data: payload };
+  } catch {
+    return { ok: false, status: 0, data: { error: 'The back end did not answer. It sleeps when idle, so try again in a minute.' } };
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
+/* ---------- jobs ---------- */
+
+const STATUSES = [['saved', 'Saved'], ['tailored', 'CV cut'], ['applied', 'Applied'], ['interview', 'Interview'], ['offer', 'Offer'], ['rejected', 'Rejected'], ['closed', 'Closed']];
+const SLOW = 'Still working. The back end sleeps when idle and takes about a minute to wake.';
+let jobs = [];
+
+function jobSay(text, tone) {
+  const node = $('job-msg');
+  node.textContent = text || '';
+  node.classList.toggle('is-bad', tone === 'bad');
+  node.classList.toggle('is-good', tone === 'good');
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function button(cls, text) {
+  const node = el('button', cls, text);
+  node.type = 'button';
+  return node;
+}
+
+function cell(label) {
+  const td = document.createElement('td');
+  td.dataset.label = label;
+  return td;
+}
+
+function chip(tag) {
+  const li = el('li', tag.in_cv ? 'tag' : 'tag tag--gap', tag.k);
+  li.append(el('span', 'sr', tag.in_cv ? ' (in your CV)' : ' (not in your CV)'));
+  return li;
+}
+
+function safeUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '#';
+  } catch {
+    return '#';
+  }
+}
+
+async function loadJobs() {
+  const { data, error } = await sb
+    .from('jobs')
+    .select('id,title,company,website,url,status,tags,match_score,cv_version_id,confirmed_gaps,created_at')
+    .order('created_at', { ascending: false });
+  if (error) return jobSay(`Could not load your jobs: ${error.message}`, 'bad');
+  jobs = data;
+  renderJobs();
+  renderReport();
+}
+
+function renderJobs() {
+  const body = $('jobs-body');
+  body.replaceChildren();
+  if (!jobs.length) {
+    const tr = el('tr', 'jt__empty');
+    const td = el('td', null, 'No jobs yet. Paste a job link above and Sastre will measure it against your base CV.');
+    td.colSpan = 6;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const job of jobs) body.append(...jobRows(job));
+}
+
+function jobRows(job) {
+  const tags = Array.isArray(job.tags) ? job.tags : [];
+  const fit = Math.max(0, Math.min(100, Math.round(Number(job.match_score) || 0)));
+  const row = el('tr');
+  const more = el('tr', 'jt__more');
+  more.hidden = true;
+  more.id = `more-${job.id}`;
+
+  const c1 = cell('Job title');
+  c1.append(el('span', 'jt__title', job.title || 'Untitled job'));
+  if (job.company) c1.append(el('span', 'jt__co', job.company));
+  c1.append(el('span', 'jt__fit', `Fit ${fit} of 100`));
+  const toggle = button('btn btn--line', 'Measurements');
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', more.id);
+  toggle.addEventListener('click', () => {
+    more.hidden = !more.hidden;
+    toggle.setAttribute('aria-expanded', String(!more.hidden));
+  });
+  c1.append(toggle);
+
+  const c2 = cell('Website');
+  c2.textContent = job.website || '';
+
+  const c3 = cell('Link');
+  const link = el('a', null, 'Open posting');
+  link.href = safeUrl(job.url);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  c3.append(link);
+
+  const c4 = cell('Status');
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', `Status of ${job.title || 'this job'}`);
+  for (const [value, label] of STATUSES) {
+    const option = el('option', null, label);
+    option.value = value;
+    option.selected = value === job.status;
+    select.append(option);
+  }
+  select.addEventListener('change', async () => {
+    const { error } = await sb.from('jobs').update({ status: select.value }).eq('id', job.id);
+    if (error) return jobSay(`Could not save the status: ${error.message}`, 'bad');
+    job.status = select.value;
+    jobSay('Status saved.', 'good');
+  });
+  c4.append(select);
+
+  const c5 = cell('CV version');
+  if (job.cv_version_id) {
+    c5.append(el('span', 'jt__title', 'Cut for this job'));
+    const dl = button('btn btn--ink', 'Download Word file');
+    dl.addEventListener('click', () => download(job.cv_version_id, dl));
+    c5.append(dl);
+  } else {
+    c5.append(el('span', 'jt__co', 'Base CV. No version cut yet.'));
+  }
+
+  const c6 = cell('Tags');
+  const list = el('ul', 'tags');
+  tags.forEach((tag, i) => {
+    const li = chip(tag);
+    if (i >= 3) {
+      li.hidden = true;
+      li.classList.add('tag--extra');
+    }
+    list.append(li);
+  });
+  c6.append(list);
+  if (tags.length > 3) {
+    const rest = tags.length - 3;
+    const moreTags = button('btn btn--line tags__more', `Show ${rest} more`);
+    moreTags.setAttribute('aria-expanded', 'false');
+    moreTags.addEventListener('click', () => {
+      const open = moreTags.getAttribute('aria-expanded') !== 'true';
+      list.querySelectorAll('.tag--extra').forEach((li) => {
+        li.hidden = !open;
+      });
+      moreTags.setAttribute('aria-expanded', String(open));
+      moreTags.textContent = open ? 'Show top 3 only' : `Show ${rest} more`;
+    });
+    c6.append(moreTags);
+  }
+  row.append(c1, c2, c3, c4, c5, c6);
+
+  const td = document.createElement('td');
+  td.colSpan = 6;
+  const meter = el('div', 'fit');
+  meter.append(el('p', 'fit__text', `Fit: ${fit} of 100`));
+  const tape = el('div', 'fit__tape');
+  const pin = el('span', 'fit__pin');
+  pin.style.left = `${fit}%`;
+  tape.append(pin);
+  meter.append(tape);
+  td.append(meter);
+
+  const have = tags.filter((tag) => tag.in_cv);
+  const gaps = tags.filter((tag) => !tag.in_cv);
+  td.append(el('p', 'more__h', 'Already in your CV'));
+  if (have.length) {
+    const haveList = el('ul', 'tags');
+    have.forEach((tag) => haveList.append(chip(tag)));
+    td.append(haveList);
+  } else {
+    td.append(el('p', 'more__note', "None of this posting's keywords were found in your CV."));
+  }
+  td.append(el('p', 'more__h', 'Not in your CV'));
+  if (gaps.length) {
+    td.append(el('p', 'more__note', 'Tick only what is true for you. Ticked keywords are added to the version cut for this job. Nothing else is added.'));
+    const picked = new Set(Array.isArray(job.confirmed_gaps) ? job.confirmed_gaps : []);
+    const box = el('div', 'gaps');
+    gaps.forEach((tag) => {
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.value = tag.k;
+      check.checked = picked.has(tag.k);
+      label.append(check, document.createTextNode(`I have this: ${tag.k}`));
+      box.append(label);
+    });
+    td.append(box);
+  } else {
+    td.append(el('p', 'more__note', 'Your CV already covers every keyword found in this posting.'));
+  }
+  const acts = el('div', 'more__acts');
+  const cutBtn = button('btn btn--ink', job.cv_version_id ? 'Cut a new version' : 'Cut a version for this job');
+  cutBtn.addEventListener('click', () => {
+    const confirmed = [...td.querySelectorAll('.gaps input:checked')].map((input) => input.value);
+    cut(job, confirmed, cutBtn);
+  });
+  const remove = button('btn btn--pin', 'Remove this job');
+  twoStep(remove, () => removeJob(job));
+  acts.append(cutBtn, remove);
+  td.append(acts);
+  more.append(td);
+  return [row, more];
+}
+
+async function addJob(event) {
+  event.preventDefault();
+  const pasted = !$('job-more').hidden;
+  const url = $('job-url').value.trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) return jobSay('Paste the full link to the job, starting with https://', 'bad');
+  const btn = $('job-add');
+  btn.disabled = true;
+  jobSay('Measuring the posting');
+  const res = await api('/jobs', {
+    method: 'POST',
+    body: { url, text: pasted ? $('job-text').value.trim() : '', title: pasted ? $('job-title').value.trim() : '' },
+    onSlow: () => jobSay(SLOW),
+  });
+  btn.disabled = false;
+  if (res.ok) {
+    $('job-form').reset();
+    $('job-more').hidden = true;
+    await loadJobs();
+    return jobSay('Measured and added to the table.', 'good');
+  }
+  const problem = res.data || {};
+  if (problem.code === 'needs_text') {
+    $('job-more').hidden = false;
+    $('job-title').focus();
+    return jobSay(`${problem.error} Paste the job title and description below, then press the button again.`, 'bad');
+  }
+  jobSay(problem.error || 'That did not work. Try again.', 'bad');
+}
+
+async function cut(job, confirmed, btn) {
+  btn.disabled = true;
+  jobSay('Cutting a version for this job');
+  const res = await api(`/jobs/${job.id}/tailor`, { method: 'POST', body: { confirmed }, onSlow: () => jobSay(SLOW) });
+  btn.disabled = false;
+  if (!res.ok) return jobSay((res.data && res.data.error) || 'The version could not be cut.', 'bad');
+  await loadJobs();
+  jobSay('Version cut. Download it from the CV version column.', 'good');
+}
+
+async function download(cvId, btn) {
+  btn.disabled = true;
+  const res = await api(`/cvs/${cvId}/docx`, { blob: true, onSlow: () => jobSay(SLOW) });
+  btn.disabled = false;
+  if (!res.ok || !res.blob) return jobSay((res.data && res.data.error) || 'The file could not be made.', 'bad');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(res.blob);
+  link.download = res.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  jobSay('Word file downloaded.', 'good');
+}
+
+async function removeJob(job) {
+  await sb.from('cvs').delete().eq('job_id', job.id);
+  const { error } = await sb.from('jobs').delete().eq('id', job.id);
+  if (error) return jobSay(`Could not remove the job: ${error.message}`, 'bad');
+  await loadJobs();
+  jobSay('Job removed.', 'good');
+}
+
+function renderReport() {
+  const counts = new Map();
+  for (const job of jobs) {
+    for (const tag of Array.isArray(job.tags) ? job.tags : []) {
+      const entry = counts.get(tag.k) || { n: 0, inCv: false };
+      entry.n += 1;
+      entry.inCv = entry.inCv || Boolean(tag.in_cv);
+      counts.set(tag.k, entry);
+    }
+  }
+  $('report').hidden = jobs.length === 0;
+  $('report-sub').textContent = `Counted across ${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}. Keywords near the top that are not in your base CV are the first things to look at when you update it.`;
+  const body = $('report-body');
+  body.replaceChildren();
+  const rows = [...counts.entries()].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).slice(0, 30);
+  for (const [keyword, entry] of rows) {
+    const tr = el('tr');
+    const a = cell('Keyword');
+    a.textContent = keyword;
+    const b = cell('Jobs asking for it');
+    b.textContent = String(entry.n);
+    const c = cell('In base CV');
+    c.textContent = entry.inCv ? 'Yes' : 'No';
+    tr.append(a, b, c);
+    body.append(tr);
+  }
+}
+
 function wireApp() {
   const drop = $('cv-drop');
   const input = $('cv-file');
@@ -253,6 +590,7 @@ function wireApp() {
   $('cv-view').addEventListener('click', () => currentCv && openCv(currentCv));
   $('cv-replace').addEventListener('click', () => input.click());
   twoStep($('cv-remove'), () => (currentCv ? removeCv(currentCv) : null));
+  $('job-form').addEventListener('submit', addJob);
   for (const btn of document.querySelectorAll('.js-signout')) {
     btn.addEventListener('click', () => sb.auth.signOut());
   }

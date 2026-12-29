@@ -6,8 +6,12 @@
     writes on a pattern, Instrument Sans for reading.
   - One scale jump, used once: the wordmark on the front page.
   - The working detail: the upload area is a cut line with scissors on it. It is the drop target.
-  - The tape measure under the header is a divider for now. In build step 2 it becomes the
-    scale the match score is read on.
+  - The tape measure is the scale a job's fit is read on: each job's measurements show a tape
+    with a pin at its match score.
+  - The layout is fluid and uses the whole screen: one column on a phone, the CV panel beside the
+    job table from 1100px up. Nothing is capped to a centre column.
+  - Reflex gate overridden on purpose: the sign-in screen fills the viewport on wide screens,
+    because it is a single-purpose screen and the owner asked for the whole screen to be used.
   - Corners are square. Only the pattern piece has a clipped corner, because pattern pieces do.
   - Every colour and font is a token below. All fonts and scripts are served from this site,
     so the page talks to nothing except the Supabase project.
@@ -41,7 +45,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; font-size: clamp(100%, 0.45vw + 0.55rem, 118.75%); }
 body {
   margin: 0;
   min-height: 100vh;
@@ -89,14 +93,14 @@ strong { font-weight: 600; }
   display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: end;
   gap: var(--gutter);
   padding: clamp(2rem, 7vw, 5.5rem) var(--gutter) clamp(2rem, 6vw, 4rem);
-  max-width: 78rem;
 }
-.wordmark { font: 400 clamp(4.25rem, 17vw, 11rem)/.86 var(--f-sign); letter-spacing: -.02em; margin-left: -.04em; }
-.lede { font: 400 clamp(1.35rem, 3.2vw, 2rem)/1.2 var(--f-sign); margin-top: 1.25rem; }
-.front__how { max-width: 34rem; margin-top: 1rem; color: var(--ink-soft); font-size: 1.0625rem; }
+@media (min-width: 761px) { .front { min-height: 100svh; align-items: center; } }
+.wordmark { font: 400 clamp(4.25rem, 16vw, 18rem)/.86 var(--f-sign); letter-spacing: -.02em; margin-left: -.04em; }
+.lede { font: 400 clamp(1.35rem, 2.6vw, 3rem)/1.2 var(--f-sign); margin-top: 1.25rem; }
+.front__how { max-width: 40rem; margin-top: 1rem; color: var(--ink-soft); font-size: clamp(1.0625rem, 1.15vw, 1.35rem); }
 .front .btn { margin-top: 1.75rem; }
 .note { margin-top: .9rem; font: 400 .95rem/1.4 var(--f-mark); color: var(--ink-soft); max-width: 34rem; }
-.front__pattern { width: 100%; max-width: 22rem; height: auto; justify-self: end; }
+.front__pattern { width: 100%; max-width: min(38vw, 36rem); height: auto; justify-self: end; }
 .pp-allow { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 7 6; }
 .pp-cut { fill: var(--paper-deep); stroke: var(--ink); stroke-width: 2; }
 .pp-notch { fill: var(--ink); }
@@ -136,9 +140,17 @@ strong { font-weight: 600; }
 }
 
 /* Cutting table */
-.table { padding: clamp(1.5rem, 4vw, 3rem) var(--gutter) 2rem; max-width: 78rem; }
+.bench {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.75rem, 4vw, 3rem);
+  padding: clamp(1.5rem, 3vw, 2.5rem) var(--gutter) 2rem;
+}
+@media (min-width: 1100px) {
+  .bench { grid-template-columns: minmax(21rem, 28vw) minmax(0, 1fr); align-items: start; }
+  .piece { position: sticky; top: 1rem; }
+  .report { grid-column: 2; }
+}
 .piece {
-  position: relative; max-width: 38rem;
+  position: relative; max-width: 44rem;
   padding: clamp(1.1rem, 3.5vw, 2rem);
   background: var(--paper-deep); border: var(--line);
   clip-path: polygon(0 0, calc(100% - 2.25rem) 0, 100% 2.25rem, 100% 100%, 0 100%);
@@ -177,17 +189,57 @@ strong { font-weight: 600; }
 .older .btn { min-height: 2.25rem; padding: .3rem .7rem; font-size: .9rem; }
 
 /* Jobs table */
-.jobs { margin-top: clamp(2rem, 5vw, 3.5rem); }
+.jobs { container-type: inline-size; min-width: 0; }
 .jobs__title { font: 400 clamp(1.5rem, 4vw, 2rem)/1.1 var(--f-sign); }
 .jt { width: 100%; margin-top: .9rem; border-collapse: collapse; background: var(--paper); border: var(--line); }
 .jt th { text-align: left; padding: .65rem .8rem; font: 700 .95rem/1.2 var(--f-mark); background: var(--ink); color: var(--chalk); }
-.jt td { padding: .75rem .8rem; border-top: 1px dashed var(--ink); vertical-align: top; overflow-wrap: anywhere; }
-.jt__empty td { color: var(--ink-soft); padding: 1.2rem .8rem; max-width: 46rem; }
-@media (max-width: 720px) {
+.jt td { padding: .75rem .8rem; border-top: 1px dashed var(--ink); vertical-align: top; overflow-wrap: break-word; }
+.jt td[data-label="Link"], .jt td[data-label="Website"] { white-space: nowrap; }
+.jt__empty td { color: var(--ink-soft); padding: 1.2rem .8rem; }
+.jt__title { display: block; font-weight: 600; }
+.jt__co, .jt__fit { display: block; font: 400 .9rem/1.35 var(--f-mark); color: var(--ink-soft); }
+.jt a { color: var(--ink); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.jt .btn { min-height: 2.25rem; padding: .3rem .7rem; font-size: .9rem; margin-top: .4rem; }
+.jt select { min-height: 2.25rem; max-width: 100%; padding: .25rem .4rem; font: 500 .95rem/1.2 var(--f-read); color: var(--ink); background: var(--paper); border: var(--line); border-radius: 0; }
+.jt__more > td { background: var(--paper-deep); border-top: var(--line); }
+
+.jobform { margin-top: .9rem; padding: 1rem 1.1rem 1.1rem; background: var(--paper-deep); border: var(--line); }
+.jobform__label { display: block; font: 700 .95rem/1.3 var(--f-mark); margin-bottom: .35rem; }
+.jobform__row { display: flex; flex-wrap: wrap; gap: .6rem; }
+.jobform__row .field { flex: 1 1 16rem; }
+.jobform__more { margin-top: 1rem; }
+.jobform__more .field { margin-bottom: .9rem; }
+.jobform .msg { margin-top: .6rem; }
+.field { width: 100%; min-height: 2.75rem; padding: .55rem .7rem; font: 400 1rem/1.4 var(--f-read); color: var(--ink); background: var(--paper); border: var(--line); border-radius: 0; }
+textarea.field { resize: vertical; }
+
+.tags { display: flex; flex-wrap: wrap; gap: .35rem; }
+.tag { display: inline-block; padding: .12rem .5rem; font: 400 .88rem/1.4 var(--f-mark); background: var(--paper); border: 1.5px solid var(--ink); }
+.tag--gap { border-style: dashed; color: var(--ink-soft); }
+.tags__more { margin-top: .4rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.fit { max-width: 34rem; }
+.fit__tape { position: relative; height: 1.3rem; margin-top: .3rem; border: var(--line); background-color: var(--tape);
+  background-image: repeating-linear-gradient(90deg, var(--ink) 0 1.5px, transparent 1.5px 10%); background-size: 100% 60%; background-repeat: no-repeat; }
+.fit__pin { position: absolute; top: -.35rem; bottom: -.35rem; width: 4px; margin-left: -2px; background: var(--pin); }
+.fit__text, .more__h { font: 700 .95rem/1.3 var(--f-mark); }
+.more__h { margin-top: 1.1rem; }
+.more__note { color: var(--ink-soft); font-size: .95rem; max-width: 44rem; }
+.gaps { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin-top: .4rem; }
+.gaps label { display: inline-flex; align-items: center; gap: .45rem; min-height: 2rem; cursor: pointer; }
+.gaps input { width: 1.15rem; height: 1.15rem; accent-color: var(--ink); }
+.more__acts { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+
+.report__sub { margin-top: .4rem; color: var(--ink-soft); max-width: 48rem; }
+.jt--report td:nth-child(2) { font: 700 1rem/1.4 var(--f-mark); }
+@container (max-width: 880px) {
   .jt thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .jt, .jt tbody, .jt tr, .jt td { display: block; width: 100%; }
   .jt tr + tr { border-top: var(--line); }
   .jt td[data-label]::before { content: attr(data-label); display: block; font: 700 .8rem/1.3 var(--f-mark); color: var(--ink-soft); }
+  .jt td[data-label="Link"], .jt td[data-label="Website"] { white-space: normal; }
 }
+.report { container-type: inline-size; min-width: 0; }
 
-.foot { padding: 1.25rem var(--gutter) 2.5rem; max-width: 78rem; font: 400 .9rem/1.4 var(--f-mark); color: var(--ink-soft); }
+.foot { padding: 1.25rem var(--gutter) 2.5rem; font: 400 .9rem/1.4 var(--f-mark); color: var(--ink-soft); }

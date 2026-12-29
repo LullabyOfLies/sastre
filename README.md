@@ -6,7 +6,7 @@ Sastre stores a base CV, takes a job link, and makes a version of the CV that us
 
 ## Status
 
-Step 1 of 5: sign-in with Google, private storage of the base CV, and the job table's frame. Adding a job by link, the keyword step, tailored versions and the weekly tag report come next.
+Working: sign-in with Google, private storage of the base CV, adding a job by link (or by pasted text where a site does not allow programs to read it), keyword measuring, a rule-based tailored version as a Word file, and a tag report across jobs.
 
 ## How it is put together
 
@@ -14,7 +14,7 @@ Step 1 of 5: sign-in with Google, private storage of the base CV, and the job ta
 |---|---|---|
 | Front end | `docs/` | Plain HTML, CSS and JavaScript, no build step. Served by GitHub Pages. |
 | Database, login, files | Supabase | Schema in `supabase/migrations/`. Row Level Security on every table. |
-| Back end | not built yet | A small Python service for reading job pages and finding keywords. |
+| Back end | `backend/` | A small Python service on Render. It holds no secret key and acts with the signed-in user's own login, so the database rules decide what it can touch. Reads a job page only where the site's robots.txt allows. |
 
 The front end loads nothing from other sites. The Supabase client library and the fonts are served from `docs/vendor/` and `docs/fonts/`, and a Content Security Policy in `docs/index.html` lets the page talk only to the Supabase project.
 

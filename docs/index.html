@@ -6,8 +6,9 @@
 <title>Sastre: one CV, cut to fit each job</title>
 <meta name="description" content="Sastre stores your CV and cuts a version of it to fit the keywords of each job you apply for.">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://obktgtvusljqkgzxohaz.supabase.co; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://obktgtvusljqkgzxohaz.supabase.co https://sastre-api.onrender.com; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f2d46">
 <link rel="preload" href="fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 </head>
@@ -56,7 +57,7 @@
   </header>
   <div class="tape" aria-hidden="true"><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span><span>70</span><span>80</span><span>90</span></div>
 
-  <main id="main" class="table">
+  <main id="main" class="bench">
     <section class="piece" aria-labelledby="h-cv">
       <h1 id="h-cv" class="piece__title">Base CV</h1>
       <p class="piece__sub">The cloth every tailored version is cut from. It stays here until you remove it.</p>
@@ -90,13 +91,36 @@
 
     <section class="jobs" aria-labelledby="h-jobs">
       <h2 id="h-jobs" class="jobs__title">Jobs</h2>
+      <form id="job-form" class="jobform" novalidate>
+        <label class="jobform__label" for="job-url">Job link</label>
+        <div class="jobform__row">
+          <input id="job-url" class="field" type="url" inputmode="url" autocomplete="off" placeholder="https://" required>
+          <button id="job-add" class="btn btn--ink" type="submit">Measure this job</button>
+        </div>
+        <div id="job-more" class="jobform__more" hidden>
+          <label class="jobform__label" for="job-title">Job title</label>
+          <input id="job-title" class="field" type="text" maxlength="200" autocomplete="off">
+          <label class="jobform__label" for="job-text">Job description, pasted from the posting</label>
+          <textarea id="job-text" class="field" rows="8"></textarea>
+        </div>
+        <p id="job-msg" class="msg" role="status" aria-live="polite"></p>
+      </form>
       <table class="jt">
         <thead>
           <tr><th scope="col">Job title</th><th scope="col">Website</th><th scope="col">Link</th><th scope="col">Status</th><th scope="col">CV version</th><th scope="col">Tags</th></tr>
         </thead>
         <tbody id="jobs-body">
-          <tr class="jt__empty"><td colspan="6">No jobs yet. Adding a job by its link is the next piece being built. Each job will show its title, the website it was posted on, the link, a status, the CV version cut for it, and its top three keyword tags.</td></tr>
+          <tr class="jt__empty"><td colspan="6">No jobs yet. Paste a job link above and Sastre will measure it against your base CV.</td></tr>
         </tbody>
+      </table>
+    </section>
+
+    <section id="report" class="report" aria-labelledby="h-report" hidden>
+      <h2 id="h-report" class="jobs__title">Tag report</h2>
+      <p id="report-sub" class="report__sub"></p>
+      <table class="jt jt--report">
+        <thead><tr><th scope="col">Keyword</th><th scope="col">Jobs asking for it</th><th scope="col">In base CV</th></tr></thead>
+        <tbody id="report-body"></tbody>
       </table>
     </section>
   </main>
@@ -106,7 +130,7 @@
   </footer>
 </div>
 
-<script src="vendor/supabase-2.121.0.js"></script>
+<script src="vendor/supabase-2.121.0.js" defer></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
