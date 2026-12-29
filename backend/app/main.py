@@ -212,7 +212,8 @@ async def on_crash(request, exc):
 
 
 app = Starlette(
-    routes=[Route("/health", health), Route("/jobs/preview", preview_post, methods=["POST"]), Route("/jobs", jobs_post, methods=["POST"]),
+    routes=[Route("/health", health), Route("/wake", health),  # /wake: the page calls it; some ad blockers stop requests to a path named health
+            Route("/jobs/preview", preview_post, methods=["POST"]), Route("/jobs", jobs_post, methods=["POST"]),
             Route("/jobs/{job_id}/tailor", tailor_post, methods=["POST"]), Route("/cvs/{cv_id}/docx", cv_docx)],
     middleware=[Middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"],
                            allow_headers=["authorization", "content-type"], expose_headers=["content-disposition"], max_age=600)],

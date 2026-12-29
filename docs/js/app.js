@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=6';
+import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=7';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
@@ -234,7 +234,7 @@ function twoStep(btn, action) {
 
 /* ---------- back end ---------- */
 
-const WAKE = 'Waking the back end. It sleeps after 15 quiet minutes, so this step can take up to a minute.';
+const WAKE = 'Waking the back end. It sleeps after 15 quiet minutes, so this can take up to a minute. Your request runs as soon as it is up.';
 const STALE = 9 * 60 * 1000; // the back end is taken to be awake for this long after its last answer
 let lastAwake = 0;
 let busyTimer = null;
@@ -261,47 +261,37 @@ function idle() {
   $('busy').hidden = true;
 }
 
-async function ping(ms) {
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), ms);
+/* A head start only: asks the back end to get up before the user needs it. Nothing waits on this call,
+   because a browser's content blocker may stop it. The real requests wake the back end by themselves. */
+async function ping() {
   try {
-    const res = await fetch(BACKEND_URL + '/health', { signal: stop.signal, cache: 'no-store' });
+    const res = await fetch(BACKEND_URL + '/wake', { cache: 'no-store' });
     if (res.ok) lastAwake = Date.now();
-    return res.ok;
   } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
+    /* blocked or offline: the next real request does the waking */
   }
 }
 
 function wake() {
-  if (Date.now() - lastAwake > STALE) ping(90000);
-}
-
-/* Waits until the back end answers. The loader only mentions waking when the answer is slow to come. */
-async function ensureAwake(floating) {
-  if (Date.now() - lastAwake < STALE) return true;
-  const late = setTimeout(() => busy(WAKE, floating), 700);
-  try {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      if (await ping(75000)) return true;
-    }
-    return false;
-  } finally {
-    clearTimeout(late);
-  }
+  if (Date.now() - lastAwake > STALE) ping();
 }
 
 async function api(path, options = {}) {
   const { data } = await sb.auth.getSession();
   const headers = { Authorization: `Bearer ${data.session ? data.session.access_token : ''}` };
   if (options.body) headers['Content-Type'] = 'application/json';
+  // A sleeping back end holds the request until it is up. When the answer is slow, the loader says why.
+  const slow = setTimeout(() => {
+    if (!$('busy').hidden) $('busy-step').textContent = WAKE;
+  }, 4000);
+  const stop = new AbortController();
+  const giveUp = setTimeout(() => stop.abort(), 150000);
   try {
     const res = await fetch(BACKEND_URL + path, {
       method: options.method || 'GET',
       headers,
       body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: stop.signal,
     });
     lastAwake = Date.now();
     if (options.blob && res.ok) {
@@ -317,13 +307,15 @@ async function api(path, options = {}) {
     return { ok: res.ok, status: res.status, data: payload };
   } catch {
     return { ok: false, status: 0, data: { error: 'The back end did not answer. Wait a minute and try again.' } };
+  } finally {
+    clearTimeout(slow);
+    clearTimeout(giveUp);
   }
 }
 
 /* ---------- jobs ---------- */
 
 const STATUSES = [['saved', 'Saved'], ['tailored', 'CV cut'], ['applied', 'Applied'], ['interview', 'Interview'], ['offer', 'Offer'], ['rejected', 'Rejected'], ['closed', 'Closed']];
-const ASLEEP = 'The back end did not wake up. Wait a minute and try again.';
 // Sites whose own rules ban reading by a program. The back end keeps the same list and has the last word.
 const NO_READ = [['linkedin.com', 'LinkedIn'], ['indeed.com', 'Indeed']];
 const PASTE = 'Copy the job description from the posting and paste it below. The title is taken from its first line, and you can change it.';
@@ -600,11 +592,6 @@ function readLink() {
   }
   linkRead.promise = (async () => {
     jobSay('');
-    if (!(await ensureAwake())) {
-      idle();
-      return jobSay(`${ASLEEP} You can also paste the description below.`, 'bad');
-    }
-    if (linkRead.url !== url) return stale();
     busy('Reading the posting behind the link.');
     const res = await api('/jobs/preview', { method: 'POST', body: { url } });
     if (linkRead.url !== url) return stale(); // another link was pasted in the meantime
@@ -637,10 +624,6 @@ async function addJob(event) {
       if (text) return jobSay('That job description is too short to measure. Paste the whole description.', 'bad');
       return jobSay(`${site ? `${site} cannot be read from the link. ` : ''}Paste the job description below, then press the button again.`, 'bad');
     }
-    if (!(await ensureAwake())) {
-      idle();
-      return jobSay(ASLEEP, 'bad');
-    }
     busy('Measuring the posting against your CV and cutting your tailored version.');
     const res = await api('/jobs', {
       method: 'POST',
@@ -672,10 +655,6 @@ async function cut(job, confirmed, btn) {
   btn.disabled = true;
   $('job-done').hidden = true;
   try {
-    if (!(await ensureAwake(true))) {
-      idle();
-      return jobSay(ASLEEP, 'bad');
-    }
     busy('Cutting your tailored CV for this job.', true);
     const res = await api(`/jobs/${job.id}/tailor`, { method: 'POST', body: { confirmed } });
     idle();
@@ -690,10 +669,6 @@ async function cut(job, confirmed, btn) {
 async function download(cvId, btn) {
   btn.disabled = true;
   try {
-    if (!(await ensureAwake(true))) {
-      idle();
-      return jobSay(ASLEEP, 'bad');
-    }
     busy('Making the Word file.', true);
     const res = await api(`/cvs/${cvId}/docx`, { blob: true });
     idle();
@@ -796,7 +771,7 @@ function wireApp() {
     if (document.visibilityState === 'visible' && !views.app.hidden) wake();
   });
   setInterval(() => {
-    if (document.visibilityState === 'visible' && !views.app.hidden) ping(30000);
+    if (document.visibilityState === 'visible' && !views.app.hidden) ping();
   }, STALE);
   for (const btn of document.querySelectorAll('.js-signout')) {
     btn.addEventListener('click', () => sb.auth.signOut());
