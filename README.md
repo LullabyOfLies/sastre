@@ -6,7 +6,7 @@ Sastre stores a base CV, takes a job link, and makes a version of the CV that us
 
 ## Status
 
-Working: sign-in with Google, private storage of the base CV, adding a job by link (or by pasted text where a site does not allow programs to read it), keyword measuring, a rule-based tailored version as a Word file, and a tag report across jobs.
+Working: sign-in with Google, private storage of the base CV, adding a job by link (the title and description are filled in from the link where the site allows a program to read it; LinkedIn and Indeed do not, so their text is pasted), keyword measuring, a rule-based tailored version cut as soon as a job is measured and downloadable as a Word file, and a tag report across jobs.
 
 ## How it is put together
 

@@ -10,7 +10,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#1f2d46">
 <link rel="preload" href="fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=5">
+<link rel="stylesheet" href="css/app.css?v=6">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -97,20 +97,28 @@
           <input id="job-url" class="field" type="url" inputmode="url" autocomplete="off" placeholder="https://" required>
           <button id="job-add" class="btn btn--ink" type="submit">Measure this job</button>
         </div>
+        <div id="job-busy-slot">
+          <div id="busy" class="busy" hidden>
+            <span class="busy__tape" aria-hidden="true"></span>
+            <p class="busy__row"><span id="busy-step" class="busy__step" role="status" aria-live="polite"></span><span id="busy-time" class="busy__time" aria-hidden="true"></span></p>
+          </div>
+        </div>
+        <p id="job-msg" class="msg" role="status" aria-live="polite"></p>
+        <p id="job-done" class="jobform__done" hidden><button id="job-done-dl" class="btn btn--ink" type="button">Download tailored CV (Word)</button></p>
         <div id="job-more" class="jobform__more" hidden>
           <label class="jobform__label" for="job-title">Job title</label>
           <input id="job-title" class="field" type="text" maxlength="200" autocomplete="off">
-          <label class="jobform__label" for="job-text">Job description, pasted from the posting</label>
-          <textarea id="job-text" class="field" rows="8"></textarea>
+          <label class="jobform__label" for="job-text">Job description</label>
+          <textarea id="job-text" class="field" rows="8" aria-describedby="job-hint"></textarea>
+          <p id="job-hint" class="jobform__hint">Sastre fills both boxes from the link when the site allows it. You can change them before measuring.</p>
         </div>
-        <p id="job-msg" class="msg" role="status" aria-live="polite"></p>
       </form>
       <table class="jt">
         <thead>
           <tr><th scope="col">Job title</th><th scope="col">Website</th><th scope="col">Link</th><th scope="col">Status</th><th scope="col">CV version</th><th scope="col">Tags</th></tr>
         </thead>
         <tbody id="jobs-body">
-          <tr class="jt__empty"><td colspan="6">No jobs yet. Paste a job link above and Sastre will measure it against your base CV.</td></tr>
+          <tr class="jt__empty"><td colspan="6">No jobs yet. Paste a job link above. Sastre measures it against your base CV and cuts a tailored version.</td></tr>
         </tbody>
       </table>
     </section>
@@ -131,6 +139,6 @@
 </div>
 
 <script src="vendor/supabase-2.121.0.js" defer></script>
-<script type="module" src="js/app.js?v=5"></script>
+<script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>

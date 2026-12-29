@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=5';
+import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=6';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
@@ -234,21 +234,76 @@ function twoStep(btn, action) {
 
 /* ---------- back end ---------- */
 
+const WAKE = 'Waking the back end. It sleeps after 15 quiet minutes, so this step can take up to a minute.';
+const STALE = 9 * 60 * 1000; // the back end is taken to be awake for this long after its last answer
+let lastAwake = 0;
+let busyTimer = null;
+
+/* The loader. It sits in the job form, or floats at the foot of the screen for buttons further down the page. */
+function busy(step, floating) {
+  const box = $('busy');
+  const home = floating ? document.body : $('job-busy-slot');
+  if (box.parentElement !== home) home.append(box);
+  box.classList.toggle('busy--float', Boolean(floating));
+  $('busy-step').textContent = step;
+  if (!box.hidden) return;
+  box.hidden = false;
+  const started = Date.now();
+  $('busy-time').textContent = '0 s';
+  busyTimer = setInterval(() => {
+    $('busy-time').textContent = `${Math.round((Date.now() - started) / 1000)} s`;
+  }, 1000);
+}
+
+function idle() {
+  clearInterval(busyTimer);
+  busyTimer = null;
+  $('busy').hidden = true;
+}
+
+async function ping(ms) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), ms);
+  try {
+    const res = await fetch(BACKEND_URL + '/health', { signal: stop.signal, cache: 'no-store' });
+    if (res.ok) lastAwake = Date.now();
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function wake() {
-  fetch(BACKEND_URL + '/health').catch(() => {});
+  if (Date.now() - lastAwake > STALE) ping(90000);
+}
+
+/* Waits until the back end answers. The loader only mentions waking when the answer is slow to come. */
+async function ensureAwake(floating) {
+  if (Date.now() - lastAwake < STALE) return true;
+  const late = setTimeout(() => busy(WAKE, floating), 700);
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (await ping(75000)) return true;
+    }
+    return false;
+  } finally {
+    clearTimeout(late);
+  }
 }
 
 async function api(path, options = {}) {
   const { data } = await sb.auth.getSession();
   const headers = { Authorization: `Bearer ${data.session ? data.session.access_token : ''}` };
   if (options.body) headers['Content-Type'] = 'application/json';
-  const slow = setTimeout(() => options.onSlow && options.onSlow(), 4000);
   try {
     const res = await fetch(BACKEND_URL + path, {
       method: options.method || 'GET',
       headers,
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
+    lastAwake = Date.now();
     if (options.blob && res.ok) {
       const match = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '');
       return { ok: true, blob: await res.blob(), name: match ? match[1] : 'CV.docx' };
@@ -261,16 +316,22 @@ async function api(path, options = {}) {
     }
     return { ok: res.ok, status: res.status, data: payload };
   } catch {
-    return { ok: false, status: 0, data: { error: 'The back end did not answer. It sleeps when idle, so try again in a minute.' } };
-  } finally {
-    clearTimeout(slow);
+    return { ok: false, status: 0, data: { error: 'The back end did not answer. Wait a minute and try again.' } };
   }
 }
 
 /* ---------- jobs ---------- */
 
 const STATUSES = [['saved', 'Saved'], ['tailored', 'CV cut'], ['applied', 'Applied'], ['interview', 'Interview'], ['offer', 'Offer'], ['rejected', 'Rejected'], ['closed', 'Closed']];
-const SLOW = 'Still working. The back end sleeps when idle and takes about a minute to wake.';
+const ASLEEP = 'The back end did not wake up. Wait a minute and try again.';
+// Sites whose own rules ban reading by a program. The back end keeps the same list and has the last word.
+const NO_READ = [['linkedin.com', 'LinkedIn'], ['indeed.com', 'Indeed']];
+const PASTE = 'Copy the job description from the posting and paste it below. The title is taken from its first line, and you can change it.';
+let linkRead = { url: '', promise: null, company: '' };
+let autoTitle = '';
+let autoText = '';
+let textTitle = '';
+let doneFor = null;
 let jobs = [];
 
 function jobSay(text, tone) {
@@ -330,7 +391,7 @@ function renderJobs() {
   body.replaceChildren();
   if (!jobs.length) {
     const tr = el('tr', 'jt__empty');
-    const td = el('td', null, 'No jobs yet. Paste a job link above and Sastre will measure it against your base CV.');
+    const td = el('td', null, 'No jobs yet. Paste a job link above. Sastre measures it against your base CV and cuts a tailored version.');
     td.colSpan = 6;
     tr.append(td);
     body.append(tr);
@@ -389,12 +450,15 @@ function jobRows(job) {
 
   const c5 = cell('CV version');
   if (job.cv_version_id) {
-    c5.append(el('span', 'jt__title', 'Cut for this job'));
+    c5.append(el('span', 'jt__title', 'Tailored for this job'));
     const dl = button('btn btn--ink', 'Download Word file');
     dl.addEventListener('click', () => download(job.cv_version_id, dl));
     c5.append(dl);
   } else {
-    c5.append(el('span', 'jt__co', 'Base CV. No version cut yet.'));
+    c5.append(el('span', 'jt__co', 'Not cut yet.'));
+    const make = button('btn btn--ink', 'Make tailored CV');
+    make.addEventListener('click', () => cut(job, [], make));
+    c5.append(make);
   }
 
   const c6 = cell('Tags');
@@ -477,58 +541,174 @@ function jobRows(job) {
   return [row, more];
 }
 
+const linkOk = (url) => /^https?:\/\/\S+$/i.test(url);
+
+function pasteOnlySite(url) {
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+  const hit = NO_READ.find(([domain]) => host === domain || host.endsWith(`.${domain}`));
+  return hit ? hit[1] : '';
+}
+
+/* Fills a box only when it is empty or still holds what Sastre put there, so nothing the user typed is lost. */
+function setAuto(title, text) {
+  const titleBox = $('job-title');
+  const textBox = $('job-text');
+  if (title != null && (!titleBox.value.trim() || titleBox.value === autoTitle)) {
+    titleBox.value = title;
+    autoTitle = title;
+  }
+  if (text != null && (!textBox.value.trim() || textBox.value === autoText)) {
+    textBox.value = text;
+    autoText = text;
+  }
+}
+
+/* A pasted description gives the title its first line, unless a title is already there from the link or the user. */
+function titleFromText() {
+  const box = $('job-title');
+  if (box.value.trim() && box.value !== textTitle) return;
+  textTitle = ($('job-text').value.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '').slice(0, 120);
+  box.value = textTitle;
+  autoTitle = textTitle;
+}
+
+/* A reading that was overtaken by a newer link: leave the boxes alone, and stop the loader unless the newer link is using it. */
+function stale() {
+  if (!linkRead.promise) idle();
+  return null;
+}
+
+/* Reads the posting behind the link as soon as a link is in the box, and fills the title and description. */
+function readLink() {
+  const url = $('job-url').value.trim();
+  if (!linkOk(url)) return null;
+  if (url === linkRead.url) return linkRead.promise;
+  linkRead = { url, promise: null, company: '' };
+  $('job-done').hidden = true;
+  setAuto('', '');
+  textTitle = '';
+  $('job-more').hidden = false;
+  const site = pasteOnlySite(url);
+  if (site) {
+    jobSay(`${site} does not let programs read its job pages, so this one cannot be filled in from the link. ${PASTE}`);
+    return null;
+  }
+  linkRead.promise = (async () => {
+    jobSay('');
+    if (!(await ensureAwake())) {
+      idle();
+      return jobSay(`${ASLEEP} You can also paste the description below.`, 'bad');
+    }
+    if (linkRead.url !== url) return stale();
+    busy('Reading the posting behind the link.');
+    const res = await api('/jobs/preview', { method: 'POST', body: { url } });
+    if (linkRead.url !== url) return stale(); // another link was pasted in the meantime
+    idle();
+    if (res.ok) {
+      linkRead.company = res.data.company || '';
+      setAuto(res.data.title || '', res.data.description || '');
+      return jobSay('Filled in from the link. Check it, change anything that is off, then press Measure this job.', 'good');
+    }
+    const problem = res.data || {};
+    if (problem.code === 'needs_text') return jobSay(`${problem.error} ${PASTE}`);
+    return jobSay(`${problem.error || 'The link could not be read.'} You can paste the description below.`, 'bad');
+  })();
+  return linkRead.promise;
+}
+
 async function addJob(event) {
   event.preventDefault();
-  const pasted = !$('job-more').hidden;
   const url = $('job-url').value.trim();
-  if (!/^https?:\/\/\S+$/i.test(url)) return jobSay('Paste the full link to the job, starting with https://', 'bad');
+  if (!linkOk(url)) return jobSay('Paste the full link to the job, starting with https://', 'bad');
+  if (!currentCv) return jobSay('Upload your base CV first, in the Base CV panel. Then measure the job.', 'bad');
   const btn = $('job-add');
   btn.disabled = true;
-  jobSay('Measuring the posting');
-  const res = await api('/jobs', {
-    method: 'POST',
-    body: { url, text: pasted ? $('job-text').value.trim() : '', title: pasted ? $('job-title').value.trim() : '' },
-    onSlow: () => jobSay(SLOW),
-  });
-  btn.disabled = false;
-  if (res.ok) {
+  try {
+    await readLink(); // reads the link first when that has not happened yet
+    const text = $('job-text').value.trim();
+    if (text.length < 200) {
+      $('job-text').focus();
+      const site = pasteOnlySite(url);
+      if (text) return jobSay('That job description is too short to measure. Paste the whole description.', 'bad');
+      return jobSay(`${site ? `${site} cannot be read from the link. ` : ''}Paste the job description below, then press the button again.`, 'bad');
+    }
+    if (!(await ensureAwake())) {
+      idle();
+      return jobSay(ASLEEP, 'bad');
+    }
+    busy('Measuring the posting against your CV and cutting your tailored version.');
+    const res = await api('/jobs', {
+      method: 'POST',
+      body: { url, text, title: $('job-title').value.trim(), company: linkRead.url === url ? linkRead.company : '' },
+    });
+    idle();
+    if (!res.ok) return jobSay((res.data && res.data.error) || 'That did not work. Try again.', 'bad');
+    const job = res.data || {};
     $('job-form').reset();
     $('job-more').hidden = true;
+    linkRead = { url: '', promise: null, company: '' };
+    autoTitle = '';
+    autoText = '';
+    textTitle = '';
     await loadJobs();
-    return jobSay('Measured and added to the table.', 'good');
+    const fit = Math.max(0, Math.min(100, Math.round(Number(job.match_score) || 0)));
+    if (job.cv_version_id) {
+      doneFor = job.cv_version_id;
+      $('job-done').hidden = false;
+      return jobSay(`Measured: fit ${fit} of 100. Your tailored CV is ready. Download it here or from the CV version column.`, 'good');
+    }
+    return jobSay(`Measured: fit ${fit} of 100. The tailored version could not be cut this time. Press Make tailored CV in the job's row.`, 'bad');
+  } finally {
+    btn.disabled = false;
   }
-  const problem = res.data || {};
-  if (problem.code === 'needs_text') {
-    $('job-more').hidden = false;
-    $('job-title').focus();
-    return jobSay(`${problem.error} Paste the job title and description below, then press the button again.`, 'bad');
-  }
-  jobSay(problem.error || 'That did not work. Try again.', 'bad');
 }
 
 async function cut(job, confirmed, btn) {
   btn.disabled = true;
-  jobSay('Cutting a version for this job');
-  const res = await api(`/jobs/${job.id}/tailor`, { method: 'POST', body: { confirmed }, onSlow: () => jobSay(SLOW) });
-  btn.disabled = false;
-  if (!res.ok) return jobSay((res.data && res.data.error) || 'The version could not be cut.', 'bad');
-  await loadJobs();
-  jobSay('Version cut. Download it from the CV version column.', 'good');
+  $('job-done').hidden = true;
+  try {
+    if (!(await ensureAwake(true))) {
+      idle();
+      return jobSay(ASLEEP, 'bad');
+    }
+    busy('Cutting your tailored CV for this job.', true);
+    const res = await api(`/jobs/${job.id}/tailor`, { method: 'POST', body: { confirmed } });
+    idle();
+    if (!res.ok) return jobSay((res.data && res.data.error) || 'The version could not be cut.', 'bad');
+    await loadJobs();
+    return jobSay('Tailored CV cut. Download it from the CV version column.', 'good');
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function download(cvId, btn) {
   btn.disabled = true;
-  const res = await api(`/cvs/${cvId}/docx`, { blob: true, onSlow: () => jobSay(SLOW) });
-  btn.disabled = false;
-  if (!res.ok || !res.blob) return jobSay((res.data && res.data.error) || 'The file could not be made.', 'bad');
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(res.blob);
-  link.download = res.name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-  jobSay('Word file downloaded.', 'good');
+  try {
+    if (!(await ensureAwake(true))) {
+      idle();
+      return jobSay(ASLEEP, 'bad');
+    }
+    busy('Making the Word file.', true);
+    const res = await api(`/cvs/${cvId}/docx`, { blob: true });
+    idle();
+    if (!res.ok || !res.blob) return jobSay((res.data && res.data.error) || 'The file could not be made.', 'bad');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(res.blob);
+    link.download = res.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    return jobSay('Word file downloaded.', 'good');
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function removeJob(job) {
@@ -591,6 +771,33 @@ function wireApp() {
   $('cv-replace').addEventListener('click', () => input.click());
   twoStep($('cv-remove'), () => (currentCv ? removeCv(currentCv) : null));
   $('job-form').addEventListener('submit', addJob);
+  const link = $('job-url');
+  link.addEventListener('focus', wake);
+  link.addEventListener('change', readLink);
+  link.addEventListener('paste', (e) => {
+    const raw = (e.clipboardData ? e.clipboardData.getData('text') : '') || '';
+    const found = raw.match(/https?:\/\/\S+/i);
+    let hint = '';
+    if (found && raw.trim() !== found[0]) {
+      // A shared posting often arrives as a line of words plus the link. Keep the link, offer the words as the title.
+      e.preventDefault();
+      link.value = found[0];
+      hint = (raw.replace(found[0], '').split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '').slice(0, 200);
+    }
+    setTimeout(() => {
+      readLink();
+      if (hint) setAuto(hint, null);
+    }, 0);
+  });
+  $('job-text').addEventListener('input', titleFromText);
+  $('job-done-dl').addEventListener('click', (e) => doneFor && download(doneFor, e.currentTarget));
+  // Keep the back end from dozing off while the app is open and in view.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !views.app.hidden) wake();
+  });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && !views.app.hidden) ping(30000);
+  }, STALE);
   for (const btn of document.querySelectorAll('.js-signout')) {
     btn.addEventListener('click', () => sb.auth.signOut());
   }
