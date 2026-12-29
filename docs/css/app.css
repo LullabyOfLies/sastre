@@ -146,7 +146,6 @@ strong { font-weight: 600; }
 }
 @media (min-width: 1100px) {
   .bench { grid-template-columns: minmax(21rem, 28vw) minmax(0, 1fr); align-items: start; }
-  .piece { position: sticky; top: 1rem; }
   .report { grid-column: 2; }
 }
 .piece {
@@ -154,6 +153,11 @@ strong { font-weight: 600; }
   padding: clamp(1.1rem, 3.5vw, 2rem);
   background: var(--paper-deep); border: var(--line);
   clip-path: polygon(0 0, calc(100% - 2.25rem) 0, 100% 2.25rem, 100% 100%, 0 100%);
+}
+/* Wide and tall screens: the base CV stays in view beside the jobs and the report.
+   This sits after the base .piece rule on purpose, so sticky wins over relative. */
+@media (min-width: 1100px) and (min-height: 600px) {
+  .piece { position: sticky; top: 1rem; grid-row: 1 / span 2; }
 }
 .piece::after { /* the cut edge along the clipped corner */
   content: ""; position: absolute; top: 0; right: 0; width: 2.25rem; height: 2.25rem;
