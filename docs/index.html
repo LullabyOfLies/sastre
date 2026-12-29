@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sastre: one CV, cut to fit each job</title>
+<meta name="description" content="Sastre stores your CV and cuts a version of it to fit the keywords of each job you apply for.">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src https://obktgtvusljqkgzxohaz.supabase.co; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<link rel="preload" href="fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<p id="boot" class="boot" role="status">Threading the needle</p>
+
+<!-- Signed out -->
+<main id="view-signin" class="front" hidden>
+  <div class="front__copy">
+    <h1 class="wordmark">Sastre</h1>
+    <p class="lede">One CV, cut to fit each job.</p>
+    <p class="front__how">Upload your CV once. Paste a job link. Sastre measures the posting for its keywords and cuts a version of your CV to fit, so it reads well to the hiring portal that sorts by keyword.</p>
+    <button id="btn-google" class="btn btn--ink" type="button">
+      <span>Continue with Google</span>
+    </button>
+    <p id="signin-note" class="note" role="status" aria-live="polite">Sign-in is by invitation while Sastre is being built.</p>
+  </div>
+  <svg class="front__pattern" viewBox="0 0 360 440" role="img" aria-label="Drawing of a sewing pattern piece">
+    <path class="pp-allow" d="M52 34 L208 22 C232 60 268 78 318 84 L326 232 L300 418 L46 418 L34 232 Z"/>
+    <path class="pp-cut" d="M66 50 L200 40 C226 76 262 94 304 100 L310 232 L286 402 L62 402 L50 232 Z"/>
+    <path class="pp-notch" d="M50 232 l-12 -7 v14 z M310 232 l12 -7 v14 z M176 402 l-7 12 h14 z"/>
+    <path class="pp-grain" d="M120 120 V340 M120 120 l-7 12 M120 120 l7 12 M120 340 l-7 -12 M120 340 l7 -12"/>
+    <text class="pp-text" x="150" y="186">SASTRE No. 1</text>
+    <text class="pp-text" x="150" y="210">CV, FRONT</text>
+    <text class="pp-text" x="150" y="234">CUT 1 PER JOB</text>
+    <text class="pp-text pp-text--small" x="128" y="330" transform="rotate(-90 128 330)">GRAIN</text>
+    <text class="pp-text pp-text--small" x="92" y="392">CUT ALONG THE LINE</text>
+  </svg>
+</main>
+
+<!-- Signed in, not on the list -->
+<main id="view-wait" class="wait" hidden>
+  <h1 class="wait__title">Not on the list yet</h1>
+  <p>You are signed in as <strong id="wait-email"></strong>. Sastre is open to invited accounts only for now, and this one has not been added.</p>
+  <button class="btn btn--line js-signout" type="button">Sign out</button>
+</main>
+
+<!-- The app -->
+<div id="view-app" hidden>
+  <header class="top">
+    <p class="top__mark">Sastre</p>
+    <p class="top__who" id="who"></p>
+    <button class="btn btn--chalk js-signout" type="button">Sign out</button>
+  </header>
+  <div class="tape" aria-hidden="true"><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span><span>70</span><span>80</span><span>90</span></div>
+
+  <main id="main" class="table">
+    <section class="piece" aria-labelledby="h-cv">
+      <h1 id="h-cv" class="piece__title">Base CV</h1>
+      <p class="piece__sub">The cloth every tailored version is cut from. It stays here until you remove it.</p>
+
+      <div id="cv-drop" class="drop" hidden>
+        <svg class="drop__scissors" viewBox="0 0 32 24" width="32" height="24" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="4"/><circle cx="6" cy="18" r="4"/><path d="M9.3 8.3 30 21 M9.3 15.7 30 3"/></svg>
+        <label class="drop__label" for="cv-file">
+          <span class="drop__main">Drop your CV here, or <span class="drop__link">choose a file</span></span>
+          <span class="drop__fine">PDF or Word (.docx), up to 5 MB</span>
+        </label>
+        <input id="cv-file" class="drop__input" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+      </div>
+
+      <div id="cv-current" class="bolt" hidden>
+        <p class="bolt__name" id="cv-name"></p>
+        <p class="bolt__meta" id="cv-meta"></p>
+        <div class="bolt__acts">
+          <button id="cv-view" class="btn btn--ink" type="button">Open</button>
+          <button id="cv-replace" class="btn btn--line" type="button">Upload a newer one</button>
+          <button id="cv-remove" class="btn btn--pin" type="button">Remove</button>
+        </div>
+      </div>
+
+      <p id="cv-msg" class="msg" role="status" aria-live="polite"></p>
+
+      <div id="cv-older-wrap" hidden>
+        <h2 class="piece__h2">Earlier base CVs</h2>
+        <ul id="cv-older" class="older"></ul>
+      </div>
+    </section>
+
+    <section class="jobs" aria-labelledby="h-jobs">
+      <h2 id="h-jobs" class="jobs__title">Jobs</h2>
+      <table class="jt">
+        <thead>
+          <tr><th scope="col">Job title</th><th scope="col">Website</th><th scope="col">Link</th><th scope="col">Status</th><th scope="col">CV version</th><th scope="col">Tags</th></tr>
+        </thead>
+        <tbody id="jobs-body">
+          <tr class="jt__empty"><td colspan="6">No jobs yet. Adding a job by its link is the next piece being built. Each job will show its title, the website it was posted on, the link, a status, the CV version cut for it, and its top three keyword tags.</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Your CV is private to your account. Removing it deletes the file.</p>
+  </footer>
+</div>
+
+<script src="vendor/supabase-2.121.0.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

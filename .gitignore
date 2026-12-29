@@ -1,0 +1,8 @@
+# Never commit secrets or real CVs. The repository is public.
+.env
+.env.*
+*.key
+samples/private/
+node_modules/
+__pycache__/
+.DS_Store
