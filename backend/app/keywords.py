@@ -50,7 +50,8 @@ SKILLS = {
  "automation": [], "documentation": [], "reporting": [], "training": [], "leadership": [],
 }
 SOFT = {"attention to detail": ["detail oriented"], "analytical skills": ["analytical", "problem solving"],
-        "communication skills": ["communication"], "time management": ["deadlines"], "teamwork": ["team collaboration", "team player"]}
+        "communication skills": ["communication"], "time management": ["deadlines"], "teamwork": ["team collaboration", "team player"],
+        "multitasking": ["multi tasking"]}
 
 STOP = set("""a an the and or of to in on for with by at from as is are was were be been it its this that these those
 we our you your they their will would can could should may must not no yes about into over than then all any each more
@@ -61,7 +62,10 @@ new well able ability strong good great excellent required requirements preferre
 work working role position job candidate candidates team teams company business looking join apply responsibilities
 qualifications skills knowledge understanding proficient proficiency degree bachelor bachelors related field ensure
 support provide perform manage maintain prepare assist using use used based level time full part day days
+fast paced handle tight environment
 """.split())
+
+STOP |= {w[:-1] for w in STOP if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is"))}  # the forms norm() leaves behind
 
 HEAD_HIGH = ("requirement", "qualification", "skill", "what you need", "what we are looking", "must have", "you have", "who you are")
 HEAD_MID = ("responsibilit", "duties", "what you will do", "what youll do", "the role", "key tasks", "about the role")
@@ -101,6 +105,7 @@ def display(k):
 
 def _weighted_lines(job_text):
     weight = 1.0
+    seen = set()
     for raw in job_text.splitlines():
         line = raw.strip()
         if not line:
@@ -113,6 +118,9 @@ def _weighted_lines(job_text):
                 weight = 1.25
             elif any(h in low for h in HEAD_LOW):
                 weight = 0.4
+        if low in seen:  # a pasted page often carries the same line twice; count it once
+            continue
+        seen.add(low)
         yield low, weight
 
 
@@ -141,7 +149,7 @@ def keywords(job_text, title="", limit=20):
         for n in (2, 3):
             for i in range(len(toks) - n + 1):
                 gram = toks[i:i + n]
-                if gram[0] in STOP or gram[-1] in STOP or any(t.isdigit() for t in gram) or any(len(t) < 2 for t in gram):
+                if any(t in STOP for t in gram) or any(t.isdigit() for t in gram) or any(len(t) < 2 for t in gram):
                     continue
                 key = " ".join(gram)
                 counts.setdefault(key, [0, 0.0])
@@ -152,7 +160,13 @@ def keywords(job_text, title="", limit=20):
     for key, (n, w) in counts.items():
         if n >= 2 and key not in known and not any(key in norm(c) or norm(c) in key for c in found):
             extra.append((min(w, 4.0) * 0.6, key))
-    for score, key in sorted(extra, reverse=True)[:5]:
+    picked = []
+    for score, key in sorted(extra, key=lambda e: (-e[0], -len(e[1].split()), e[1])):
+        if len(picked) == 5:
+            break
+        if any(key in other or other in key for other in picked):  # a piece of a phrase already taken
+            continue
+        picked.append(key)
         found[key] = {"k": display(key), "key": key, "variants": [], "raw": score}
     ranked = sorted(found.values(), key=lambda d: (-d["raw"], d["key"]))[:limit]
     top = ranked[0]["raw"] if ranked else 1.0

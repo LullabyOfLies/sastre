@@ -32,6 +32,17 @@ def test_keywords_and_compare():
     assert 0 < score < 100
 
 
+def test_no_broken_phrases_become_keywords():
+    text = JD + ("Excellent research and problem-solving skills and ability to propose solutions to problems.\n"
+                 "Time management, analytical and multi-tasking skills required.\n"
+                 "Vendor statement review is part of the role. Vendor statement review happens weekly.\n") * 2
+    labels = [d["k"] for d in keywords(text, "Staff Accountant")]
+    for junk in ("Solving skill", "Tasking skill", "Solution to problem"):
+        assert junk not in labels
+    assert "Multitasking" in labels and "Analytical skills" in labels
+    assert "Vendor statement review" in labels and "Vendor statement" not in labels  # a real repeated phrase, kept whole
+
+
 def test_tailor_only_adds_true_things():
     tags, _ = compare(keywords(JD, "Accounting Specialist"), CV)
     out = tailor(CV, tags, confirmed=["Pivot tables"]).splitlines()
