@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=7';
+import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=8';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
@@ -318,7 +318,7 @@ async function api(path, options = {}) {
 const STATUSES = [['saved', 'Saved'], ['tailored', 'CV cut'], ['applied', 'Applied'], ['interview', 'Interview'], ['offer', 'Offer'], ['rejected', 'Rejected'], ['closed', 'Closed']];
 // Sites whose own rules ban reading by a program. The back end keeps the same list and has the last word.
 const NO_READ = [['linkedin.com', 'LinkedIn'], ['indeed.com', 'Indeed']];
-const PASTE = 'Copy the job description from the posting and paste it below. The title is taken from its first line, and you can change it.';
+const PASTE = 'Copy the job description from the posting and paste it below, then check the job title.';
 let linkRead = { url: '', promise: null, company: '' };
 let autoTitle = '';
 let autoText = '';
@@ -560,11 +560,12 @@ function setAuto(title, text) {
   }
 }
 
-/* A pasted description gives the title its first line, unless a title is already there from the link or the user. */
+/* A pasted description gives the title its first line when that line reads like a title, unless a title is already there from the link or the user. */
 function titleFromText() {
   const box = $('job-title');
   if (box.value.trim() && box.value !== textTitle) return;
-  textTitle = ($('job-text').value.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '').slice(0, 120);
+  const first = $('job-text').value.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
+  textTitle = first.length <= 80 && !/[.!?:]$/.test(first) ? first : ''; // a long line or a sentence is not a title
   box.value = textTitle;
   autoTitle = textTitle;
 }
@@ -623,6 +624,10 @@ async function addJob(event) {
       const site = pasteOnlySite(url);
       if (text) return jobSay('That job description is too short to measure. Paste the whole description.', 'bad');
       return jobSay(`${site ? `${site} cannot be read from the link. ` : ''}Paste the job description below, then press the button again.`, 'bad');
+    }
+    if (!$('job-title').value.trim()) {
+      $('job-title').focus();
+      return jobSay('Type the job title, then press the button again.', 'bad');
     }
     busy('Measuring the posting against your CV and cutting your tailored version.');
     const res = await api('/jobs', {
