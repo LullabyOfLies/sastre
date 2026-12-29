@@ -72,3 +72,79 @@ def test_parse_job_reads_structured_data():
     assert job["title"] == "Clerk" and job["company"] == "Acme" and len(job["description_text"]) > 300
     with pytest.raises(NeedsText):
         parse_job("<html><body><div id='app'></div></body></html>", "https://jobs.example.com/2")
+
+
+def test_indeed_is_never_fetched():
+    with pytest.raises(NeedsText):
+        fetch_job("https://ph.indeed.com/viewjob?jk=0000000000000000")
+
+
+class FakeDb:
+    """Stands in for Supabase so the routes can be tested without a network."""
+
+    def __init__(self):
+        self.jobs, self.cvs, self.n = [], [{"id": "base-1", "file_path": None, "file_type": "pdf", "content_text": CV}], 0
+
+    def __call__(self, method, path, token, **kw):
+        class R:
+            def __init__(self, data):
+                self.data = data
+
+            def json(self):
+                return self.data
+        if method == "GET" and path.endswith("/cvs"):
+            return R(self.cvs[:1])
+        if method == "POST" and path.endswith("/jobs"):
+            self.n += 1
+            row = dict(kw["json"], id=f"job-{self.n}", status="saved", cv_version_id=None)
+            self.jobs.append(row)
+            return R([dict(row)])
+        if method == "POST" and path.endswith("/cvs"):
+            self.n += 1
+            row = dict(kw["json"], id=f"cv-{self.n}")
+            self.cvs.append(row)
+            return R([dict(row)])
+        if method == "PATCH" and path.endswith("/jobs"):
+            self.jobs[-1].update(kw["json"])
+            return R([])
+        raise AssertionError((method, path))
+
+
+@pytest.fixture
+def client(monkeypatch):
+    from starlette.testclient import TestClient
+    from app import main
+    db = FakeDb()
+    monkeypatch.setattr(main, "sb", db)
+    monkeypatch.setattr(main, "who", lambda request: "token")
+    c = TestClient(main.app)
+    c.db, c.main = db, main
+    return c
+
+
+def test_measuring_a_job_cuts_the_first_version_without_gaps(client):
+    r = client.post("/jobs", json={"url": "https://jobs.example.com/1", "title": "Accounting Specialist", "company": "Example Co", "text": JD * 4})
+    job = r.json()
+    assert r.status_code == 201 and job["cv_version_id"] and job["status"] == "tailored" and job["company"] == "Example Co"
+    cut = [c for c in client.db.cvs if c.get("kind") == "tailored"]
+    assert len(cut) == 1 and cut[0]["id"] == job["cv_version_id"] and cut[0]["parent_cv_id"] == "base-1"
+    skills = cut[0]["content_text"].splitlines()
+    skills = skills[skills.index(BLOCK) + 1]
+    assert "General ledger" in skills
+    for gap in ("SAP", "Pivot tables", "CPA"):  # nothing the CV lacks is written in on its own
+        assert gap not in skills
+    assert client.db.jobs[-1]["confirmed_gaps"] == []
+
+
+def test_preview_reads_and_saves_nothing(client, monkeypatch):
+    monkeypatch.setattr(client.main, "fetch_job", lambda url: {"title": "Bookkeeper", "company": "Example Co", "description_text": "x" * 400, "website": "Example"})
+    r = client.post("/jobs/preview", json={"url": "https://jobs.example.com/2"})
+    assert r.status_code == 200 and r.json() == {"title": "Bookkeeper", "company": "Example Co", "website": "Example", "description": "x" * 400}
+    assert client.db.jobs == [] and len(client.db.cvs) == 1
+
+
+def test_preview_says_when_a_site_must_be_pasted(client):
+    for link in ("https://www.linkedin.com/jobs/view/1", "https://ph.indeed.com/viewjob?jk=1"):
+        r = client.post("/jobs/preview", json={"url": link})
+        assert r.status_code == 422 and r.json()["code"] == "needs_text"
+    assert client.post("/jobs/preview", json={"url": "ftp://example.com"}).status_code == 400

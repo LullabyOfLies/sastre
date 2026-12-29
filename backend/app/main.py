@@ -96,32 +96,67 @@ async def body_of(request):
     return data
 
 
-def add_job(token, data):
+def link_of(data):
     url = str(data.get("url") or "").strip()
-    text = str(data.get("text") or "").strip()
-    title = str(data.get("title") or "").strip()[:200]
     if not re.match(r"^https?://", url, re.I) or len(url) > 2000:
         raise Fail(400, "Paste the full link to the job, starting with https://")
+    return url
+
+
+def read_link(url):
+    try:
+        return fetch_job(url)
+    except NeedsText as e:
+        raise Fail(422, str(e), "needs_text")
+    except ValueError as e:
+        raise Fail(400, str(e))
+
+
+def preview_job(data):
+    """Reads the posting behind a link and hands it back. Saves nothing."""
+    url = link_of(data)
+    job = read_link(url)
+    return {"title": job["title"], "company": job["company"], "website": job["website"], "description": job["description_text"]}
+
+
+def add_job(token, data):
+    url = link_of(data)
+    text = str(data.get("text") or "").strip()
+    title = str(data.get("title") or "").strip()[:200]
+    company = str(data.get("company") or "").strip()[:200]
     if len(text) > 60000:
         raise Fail(400, "That job text is too long.")
     cv = base_cv(token)
     if text:
         if len(text) < 200:
             raise Fail(400, "That job text is too short to measure. Paste the whole description.")
-        job = {"title": title or text.splitlines()[0].strip()[:200], "company": "", "description_text": text[:20000], "website": site_name(url)}
+        job = {"title": title or text.splitlines()[0].strip()[:200], "company": company, "description_text": text[:20000], "website": site_name(url)}
     else:
-        try:
-            job = fetch_job(url)
-        except NeedsText as e:
-            raise Fail(422, str(e), "needs_text")
-        except ValueError as e:
-            raise Fail(400, str(e))
+        job = read_link(url)
         if title:
             job["title"] = title
     tags, score = compare(keywords(job["description_text"], job["title"]), cv["content_text"])
     row = {"url": url, "title": job["title"] or "Untitled job", "company": job["company"] or None, "website": job["website"],
            "description_text": job["description_text"], "tags": tags, "match_score": score, "processing": "keywords_ready"}
-    return sb("POST", "/rest/v1/jobs", token, json=row, headers={"Prefer": "return=representation"}).json()[0]
+    saved = sb("POST", "/rest/v1/jobs", token, json=row, headers={"Prefer": "return=representation"}).json()[0]
+    # The first tailored version is cut straight away, from the keywords the CV already has.
+    # Missing keywords stay out until the user ticks them. A failed cut never loses the measured job.
+    try:
+        version = make_version(token, saved, cv, [])
+        saved.update(cv_version_id=version["id"], status="tailored", confirmed_gaps=[])
+    except Fail:
+        pass
+    return saved
+
+
+def make_version(token, job, cv, confirmed):
+    text = tailor(cv["content_text"], job["tags"], confirmed)
+    new = sb("POST", "/rest/v1/cvs", token, headers={"Prefer": "return=representation"},
+             json={"kind": "tailored", "label": ("Cut for " + job["title"])[:200], "content_text": text,
+                   "job_id": job["id"], "parent_cv_id": cv["id"]}).json()[0]
+    sb("PATCH", "/rest/v1/jobs", token, params={"id": f"eq.{job['id']}"},
+       json={"cv_version_id": new["id"], "status": "tailored", "confirmed_gaps": confirmed})
+    return {"id": new["id"], "label": new["label"]}
 
 
 def cut_version(token, job_id, data):
@@ -131,18 +166,16 @@ def cut_version(token, job_id, data):
         raise Fail(404, "That job was not found.")
     job, cv = jobs[0], base_cv(token)
     allowed = {t["k"] for t in job["tags"] if not t.get("in_cv")}
-    confirmed = [k for k in confirmed if k in allowed]
-    text = tailor(cv["content_text"], job["tags"], confirmed)
-    new = sb("POST", "/rest/v1/cvs", token, headers={"Prefer": "return=representation"},
-             json={"kind": "tailored", "label": ("Cut for " + job["title"])[:200], "content_text": text,
-                   "job_id": job["id"], "parent_cv_id": cv["id"]}).json()[0]
-    sb("PATCH", "/rest/v1/jobs", token, params={"id": f"eq.{job_id}"},
-       json={"cv_version_id": new["id"], "status": "tailored", "confirmed_gaps": confirmed})
-    return {"id": new["id"], "label": new["label"]}
+    return make_version(token, job, cv, [k for k in confirmed if k in allowed])
 
 
 async def health(request):
     return JSONResponse({"ok": True})
+
+
+async def preview_post(request):
+    who(request)
+    return JSONResponse(preview_job(await body_of(request)))
 
 
 async def jobs_post(request):
@@ -179,7 +212,7 @@ async def on_crash(request, exc):
 
 
 app = Starlette(
-    routes=[Route("/health", health), Route("/jobs", jobs_post, methods=["POST"]),
+    routes=[Route("/health", health), Route("/jobs/preview", preview_post, methods=["POST"]), Route("/jobs", jobs_post, methods=["POST"]),
             Route("/jobs/{job_id}/tailor", tailor_post, methods=["POST"]), Route("/cvs/{cv_id}/docx", cv_docx)],
     middleware=[Middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"],
                            allow_headers=["authorization", "content-type"], expose_headers=["content-disposition"], max_age=600)],

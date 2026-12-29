@@ -11,7 +11,11 @@ from bs4 import BeautifulSoup
 
 UA = "SastreBot/0.1 (+https://github.com/LullabyOfLies/sastre)"
 MAX_BYTES = 1_500_000
-NO_FETCH = ("linkedin.com",)  # sites whose rules ban automated reading outright
+# Sites whose own rules ban reading by a program, so Sastre never asks them for a page.
+# LinkedIn: user agreement bans bots and automated access (read 2026-12-29).
+# Indeed: robots.txt disallows /viewjob for every program and Terms section D.21 bars bots and
+# scrapers without written permission (read 2026-12-29).
+NO_FETCH = ("linkedin.com", "indeed.com")
 SITES = {"linkedin.com": "LinkedIn", "indeed.com": "Indeed", "jobstreet.com": "JobStreet", "jobstreet.com.ph": "JobStreet",
          "glassdoor.com": "Glassdoor", "kalibrr.com": "Kalibrr", "onlinejobs.ph": "OnlineJobs.ph", "greenhouse.io": "Greenhouse",
          "lever.co": "Lever", "workable.com": "Workable", "seek.com.au": "SEEK", "upwork.com": "Upwork", "bossjob.ph": "Bossjob"}
@@ -64,10 +68,14 @@ def _get(client, url, limit=MAX_BYTES):
     raise NeedsText("The link redirects too many times.")
 
 
-def fetch_job(url):
+def banned(url):
     host = (urlparse(url).hostname or "").lower()
-    if any(host == d or host.endswith("." + d) for d in NO_FETCH):
-        raise NeedsText(f"{site_name(url)} does not allow programs to read its pages.")
+    return any(host == d or host.endswith("." + d) for d in NO_FETCH)
+
+
+def fetch_job(url):
+    if banned(url):
+        raise NeedsText(f"{site_name(url)} does not let programs read its job pages.")
     u = check_url(url)
     with httpx.Client(headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml"}, timeout=10, follow_redirects=False) as client:
         try:
