@@ -146,7 +146,7 @@ strong { font-weight: 600; }
 }
 @media (min-width: 1100px) {
   .bench { grid-template-columns: minmax(21rem, 28vw) minmax(0, 1fr); align-items: start; }
-  .report { grid-column: 2; }
+  .report, .known { grid-column: 2; }
 }
 .piece {
   position: relative; max-width: 44rem;
@@ -224,6 +224,15 @@ strong { font-weight: 600; }
 .jobform__hint { margin-top: -.5rem; color: var(--ink-soft); font-size: .95rem; }
 .jobform__done { margin-top: .6rem; display: flex; flex-wrap: wrap; gap: .6rem; }
 .jobform__done[hidden] { display: none; }
+.jobform__gaps { margin-top: .9rem; padding-top: .8rem; border-top: 1px dashed var(--ink); }
+.jobform__gaps .btn { margin-top: .7rem; }
+/* Keywords the user confirmed: each chip carries its own "Take off" control. */
+.known { min-width: 0; }
+.known__list { margin-top: .8rem; }
+.known__item { display: inline-flex; align-items: center; gap: .5rem; padding-right: .25rem; }
+.known__off { min-height: 1.75rem; margin-left: .5rem; padding: .1rem .45rem; font: 700 .8rem/1.2 var(--f-mark); color: var(--pin); background: var(--paper); border: 1px solid var(--pin); border-radius: 0; cursor: pointer; }
+.known__off:hover { background: var(--paper-deep); }
+.known__off:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .jobform .msg:empty { display: none; }
 
 /* Loader: a strip of tape running past while the back end wakes or works. It sits in the job form,

@@ -10,7 +10,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#1f2d46">
 <link rel="preload" href="fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/app.css?v=9">
+<link rel="stylesheet" href="css/app.css?v=10">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -105,6 +105,7 @@
         </div>
         <p id="job-msg" class="msg" role="status" aria-live="polite"></p>
         <p id="job-done" class="jobform__done" hidden><button id="job-done-pdf" class="btn btn--ink" type="button">Download tailored CV (PDF)</button> <button id="job-done-docx" class="btn btn--line" type="button">Download as Word</button></p>
+        <div id="job-gaps" class="jobform__gaps" hidden></div>
         <div id="job-more" class="jobform__more" hidden>
           <label class="jobform__label" for="job-title">Job title</label>
           <input id="job-title" class="field" type="text" maxlength="200" autocomplete="off">
@@ -131,6 +132,13 @@
         <tbody id="report-body"></tbody>
       </table>
     </section>
+
+    <section id="known" class="known" aria-labelledby="h-known" hidden>
+      <h2 id="h-known" class="jobs__title">Keywords you confirmed</h2>
+      <p class="report__sub">Sastre adds these to every new tailored version when a job asks for them. Take one off if it is not true for you.</p>
+      <ul id="known-list" class="tags known__list"></ul>
+      <p id="known-msg" class="msg" role="status" aria-live="polite"></p>
+    </section>
   </main>
 
   <footer class="foot">
@@ -139,6 +147,6 @@
 </div>
 
 <script src="vendor/supabase-2.121.0.js" defer></script>
-<script type="module" src="js/app.js?v=9"></script>
+<script type="module" src="js/app.js?v=10"></script>
 </body>
 </html>

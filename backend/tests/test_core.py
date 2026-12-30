@@ -97,7 +97,7 @@ class FakeDb:
     """Stands in for Supabase so the routes can be tested without a network."""
 
     def __init__(self):
-        self.jobs, self.n = [], 0
+        self.jobs, self.known, self.n = [], [], 0
         self.cvs = [{"id": "00000000-0000-4000-8000-000000000001", "kind": "base", "file_name": "Sample, Sam Resume 2026.pdf",
                      "file_path": None, "file_type": "pdf", "content_text": CV}]
 
@@ -112,6 +112,17 @@ class FakeDb:
 
             def json(self):
                 return self.data
+        if path.endswith("/confirmed_keywords"):
+            if method == "GET":
+                return R([dict(r) for r in self.known])
+            if method == "POST":
+                have = {r["key"] for r in self.known}
+                self.known += [dict(r) for r in kw["json"] if r["key"] not in have]
+                return R([])
+            if method == "DELETE":
+                gone = {k.strip('"') for k in kw["params"]["key"][4:-1].split(",")}
+                self.known = [r for r in self.known if r["key"] not in gone]
+                return R([])
         table = self.cvs if path.endswith("/cvs") else self.jobs if path.endswith("/jobs") else None
         assert table is not None, (method, path)
         wanted = (kw.get("params") or {}).get("id", "")[3:]
@@ -236,3 +247,42 @@ def test_check_fills_in_for_an_older_job(client):
     client.db.jobs[-1]["keyword_check"] = None  # as a job measured before the check existed
     r = client.post(f"/jobs/{job['id']}/check")
     assert r.status_code == 200 and r.json() == job["keyword_check"] and client.db.jobs[-1]["keyword_check"] == job["keyword_check"]
+
+
+def test_confirmed_keywords_are_remembered_for_the_next_job(client):
+    first = client.post("/jobs", json={"url": "https://jobs.example.com/1", "title": "Accounting Specialist", "text": JD * 4}).json()
+    gaps = [t["k"] for t in first["tags"] if not t["in_cv"]]
+    assert first["confirmed_gaps"] == [] and "Pivot tables" in gaps and "SAP" in gaps
+    before = first["keyword_check"]["version"]
+    cut = client.post(f"/jobs/{first['id']}/tailor", json={"confirmed": ["Pivot tables", "SAP", "Not a keyword of this job"]}).json()
+    assert cut["keyword_check"]["version"] == before + 2
+    assert sorted(r["label"] for r in client.db.known) == ["Pivot tables", "SAP"]
+    # a later job starts with what the user already confirmed, and with nothing else
+    second = client.post("/jobs", json={"url": "https://jobs.example.com/2", "title": "Accounting Specialist", "text": JD * 4}).json()
+    assert sorted(second["confirmed_gaps"]) == ["Pivot tables", "SAP"]
+    assert second["keyword_check"]["version"] == before + 2 and "CPA" not in second["confirmed_gaps"]
+    newest = [c for c in client.db.cvs if c.get("kind") == "tailored"][-1]["content_text"].splitlines()
+    line = newest[newest.index(BLOCK) + 1]
+    assert "Pivot tables" in line and "SAP" in line and "CPA" not in line and "VLOOKUP" not in line
+    # unticking one is the user saying it is not true: it is forgotten
+    client.post(f"/jobs/{second['id']}/tailor", json={"confirmed": ["Pivot tables"]})
+    assert [r["label"] for r in client.db.known] == ["Pivot tables"]
+
+
+def test_every_gap_ticked_reaches_a_full_match(client):
+    job = client.post("/jobs", json={"url": "https://jobs.example.com/1", "title": "Accounting Specialist", "text": JD * 4}).json()
+    gaps = [t["k"] for t in job["tags"] if not t["in_cv"]]
+    cut = client.post(f"/jobs/{job['id']}/tailor", json={"confirmed": gaps}).json()
+    assert cut["keyword_check"]["version"] == cut["keyword_check"]["total"]  # 100% when the owner confirms every one
+
+
+def test_measure_again_keeps_ticks_and_a_later_status(client):
+    job = client.post("/jobs", json={"url": "https://jobs.example.com/1", "title": "Accounting Specialist", "text": JD * 4}).json()
+    client.post(f"/jobs/{job['id']}/tailor", json={"confirmed": ["Pivot tables"]})
+    row = client.db.jobs[-1]
+    row["status"] = "applied"
+    row["tags"] = row["tags"] + [{"k": "Solving skill", "s": 0.1, "in_cv": False}]  # as a job measured by the old finder
+    again = client.post(f"/jobs/{job['id']}/remeasure").json()
+    assert "Solving skill" not in [t["k"] for t in again["tags"]] and again["confirmed_gaps"] == ["Pivot tables"]
+    assert row["status"] == "applied" and row["cv_version_id"] == again["cv_version_id"]
+    assert again["keyword_check"]["total"] == len(again["tags"])

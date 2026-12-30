@@ -1,4 +1,4 @@
-import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=9';
+import { SUPABASE_URL, SUPABASE_KEY, BACKEND_URL, MAX_CV_BYTES, CV_TYPES } from './config.js?v=10';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
@@ -90,6 +90,7 @@ async function route(session) {
   wake();
   await loadCvs();
   await loadJobs();
+  await loadKnown();
 }
 
 /* ---------- base CV ---------- */
@@ -486,6 +487,8 @@ function jobRows(job) {
     if (!kc.cut) ck.append(el('span', 'jt__co', 'Base CV. No version yet.'));
     else if (kc.gain > 0) ck.append(el('span', 'kc__up', `Base CV: ${pct(kc.base, kc.total)}% (${kc.base} of ${kc.total})`));
     else ck.append(el('span', 'jt__co', 'Same as base CV'));
+    const left = unticked(job);
+    if (left) ck.append(el('span', 'jt__co', `${left} not in your CV`));
   } else {
     ck.append(el('span', 'jt__co', 'Checking'));
   }
@@ -577,34 +580,103 @@ function jobRows(job) {
   }
   td.append(el('p', 'more__h', 'Not in your CV'));
   if (gaps.length) {
-    td.append(el('p', 'more__note', 'Tick only what is true for you. Ticked keywords are added to the version cut for this job. Nothing else is added.'));
-    const picked = new Set(Array.isArray(job.confirmed_gaps) ? job.confirmed_gaps : []);
-    const box = el('div', 'gaps');
-    gaps.forEach((tag) => {
-      const label = document.createElement('label');
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.value = tag.k;
-      check.checked = picked.has(tag.k);
-      label.append(check, document.createTextNode(`I have this: ${tag.k}`));
-      box.append(label);
-    });
-    td.append(box);
+    td.append(gapPicker(job));
   } else {
     td.append(el('p', 'more__note', 'Your CV already covers every keyword found in this posting.'));
   }
   const acts = el('div', 'more__acts');
   const cutBtn = button('btn btn--ink', job.cv_version_id ? 'Cut a new version' : 'Cut a version for this job');
-  cutBtn.addEventListener('click', () => {
-    const confirmed = [...td.querySelectorAll('.gaps input:checked')].map((input) => input.value);
-    cut(job, confirmed, cutBtn);
-  });
+  cutBtn.addEventListener('click', () => cut(job, tickedIn(td), cutBtn));
+  const again = button('btn btn--line', 'Measure again');
+  again.addEventListener('click', () => remeasure(job, again));
   const remove = button('btn btn--pin', 'Remove this job');
   twoStep(remove, () => removeJob(job));
-  acts.append(cutBtn, remove);
+  acts.append(cutBtn, again, remove);
   td.append(acts);
   more.append(td);
   return [row, more];
+}
+
+/* The tick boxes for keywords a posting asks for and the CV lacks. Only the owner can say which are true. */
+function gapPicker(job) {
+  const gaps = (Array.isArray(job.tags) ? job.tags : []).filter((tag) => !tag.in_cv);
+  const picked = new Set(Array.isArray(job.confirmed_gaps) ? job.confirmed_gaps : []);
+  const wrap = el('div');
+  wrap.append(el('p', 'more__note', 'Tick only what is true for you. Ticked keywords go into this job\'s version, and Sastre remembers them for your next jobs. Nothing else is added.'));
+  const box = el('div', 'gaps');
+  gaps.forEach((tag) => {
+    const label = document.createElement('label');
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.value = tag.k;
+    tick.checked = picked.has(tag.k);
+    label.append(tick, document.createTextNode(`I have this: ${tag.k}`));
+    box.append(label);
+  });
+  wrap.append(box);
+  return wrap;
+}
+
+const tickedIn = (node) => [...node.querySelectorAll('.gaps input:checked')].map((input) => input.value);
+
+/* How many of a job's missing keywords are still unticked. */
+function unticked(job) {
+  const picked = new Set(Array.isArray(job.confirmed_gaps) ? job.confirmed_gaps : []);
+  return (Array.isArray(job.tags) ? job.tags : []).filter((tag) => !tag.in_cv && !picked.has(tag.k)).length;
+}
+
+/* Right after a job is measured: what stands between this version and a full match, with the boxes to tick. */
+function showGaps(job) {
+  const box = $('job-gaps');
+  box.replaceChildren();
+  const left = job ? unticked(job) : 0;
+  box.hidden = !left;
+  if (!left) return;
+  box.append(el('p', 'more__h', `To reach 100%: ${left} ${left === 1 ? 'keyword is' : 'keywords are'} not in your CV`));
+  box.append(gapPicker(job));
+  const add = button('btn btn--ink', 'Add ticked keywords and cut again');
+  add.addEventListener('click', async () => {
+    const chosen = tickedIn(box);
+    if (!chosen.length) return jobSay('Tick at least one keyword that is true for you, or leave the version as it is.', 'bad');
+    await cut(job, chosen, add);
+    return showGaps(jobs.find((j) => j.id === job.id));
+  });
+  box.append(add);
+}
+
+function knownSay(text, tone) {
+  const node = $('known-msg');
+  node.textContent = text || '';
+  node.classList.toggle('is-bad', tone === 'bad');
+  node.classList.toggle('is-good', tone === 'good');
+}
+
+/* The keywords this user has confirmed. They go into every new version that asks for them. */
+let known = [];
+async function loadKnown() {
+  const { data, error } = await sb.from('confirmed_keywords').select('key,label').order('label');
+  known = error || !data ? [] : data;
+  const list = $('known-list');
+  list.replaceChildren();
+  $('known').hidden = !known.length;
+  known.forEach((item) => {
+    const li = el('li', 'tag known__item');
+    li.append(el('span', null, item.label));
+    const off = button('known__off', 'Take off');
+    off.setAttribute('aria-label', `Take off ${item.label}`);
+    off.addEventListener('click', async () => {
+      off.disabled = true;
+      const res = await sb.from('confirmed_keywords').delete().eq('key', item.key);
+      if (res.error) {
+        off.disabled = false;
+        return knownSay('That did not work. Try again.', 'bad');
+      }
+      await loadKnown();
+      return knownSay(`${item.label} taken off. Versions already cut keep it until you cut them again.`, 'good');
+    });
+    li.append(off);
+    list.append(li);
+  });
 }
 
 const linkOk = (url) => /^https?:\/\/\S+$/i.test(url);
@@ -657,6 +729,7 @@ function readLink() {
   if (url === linkRead.url) return linkRead.promise;
   linkRead = { url, promise: null, company: '' };
   $('job-done').hidden = true;
+  $('job-gaps').hidden = true;
   setAuto('', '');
   textTitle = '';
   $('job-more').hidden = false;
@@ -725,12 +798,18 @@ async function addJob(event) {
     if (job.cv_version_id) {
       doneFor = job.cv_version_id;
       $('job-done').hidden = false;
+      showGaps(jobs.find((j) => j.id === job.id) || job);
       return jobSay(`Measured.${match} Your tailored CV is ready. Download it here or from the CV version column.`, 'good');
     }
     return jobSay(`Measured.${match} The tailored version could not be cut this time. Press Make tailored CV in the job's row.`, 'bad');
   } finally {
     btn.disabled = false;
   }
+}
+
+function matchLine(job) {
+  const kc = job ? checkOf(job) : null;
+  return kc ? ` Keyword match: ${pct(kc.now, kc.total)}% (${kc.now} of ${kc.total}).` : '';
 }
 
 async function cut(job, confirmed, btn) {
@@ -742,7 +821,24 @@ async function cut(job, confirmed, btn) {
     idle();
     if (!res.ok) return jobSay((res.data && res.data.error) || 'The version could not be cut.', 'bad');
     await loadJobs();
-    return jobSay('Tailored CV cut. Download it from the CV version column.', 'good');
+    await loadKnown();
+    return jobSay(`Tailored CV cut.${matchLine(jobs.find((j) => j.id === job.id))} Download it from the CV version column.`, 'good');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function remeasure(job, btn) {
+  btn.disabled = true;
+  $('job-done').hidden = true;
+  $('job-gaps').hidden = true;
+  try {
+    busy('Reading this posting\'s keywords again and cutting a fresh version.', true);
+    const res = await api(`/jobs/${job.id}/remeasure`, { method: 'POST' });
+    idle();
+    if (!res.ok) return jobSay((res.data && res.data.error) || 'The job could not be measured again.', 'bad');
+    await loadJobs();
+    return jobSay(`Measured again.${matchLine(jobs.find((j) => j.id === job.id))}`, 'good');
   } finally {
     btn.disabled = false;
   }
